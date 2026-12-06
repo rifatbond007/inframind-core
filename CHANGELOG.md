@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   injected (`evaluation/scenarios/soak/`), and `make eval-soak` scores it as false alarms
   per hour, next to the raw Alertmanager alerts in the same window, into `soak.json`.
   `--soak` was accepted before but did nothing.
+- `make eval-ablation` now runs the four ablations (no-correlation, no-rca, no-llm,
+  no-change-correlation) on every scored fixture and stops with exit code 7 if `no-llm`
+  ever decides differently from InfraMind (D1). `--ablation` was accepted before but did
+  nothing, and crashed on a missing import.
 - Live incidents are stored in Postgres, explained by a hosted LLM (Groq via an
   OpenAI-compatible API) and alerted, with every LLM call and alert in the audit log (D28).
 - `GET /incidents/{id}` returns `summary_text` and `alerts`.

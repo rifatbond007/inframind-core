@@ -55,6 +55,19 @@ def params_for(name: str, *, rca: RCAParams) -> RCAParams:
     raise ValueError(f"unknown ablation {name!r}; expected one of {ABLATION_NAMES}")
 
 
+def ranker_params_for(name: str, *, rca: RCAParams) -> RCAParams:
+    """The `RCAParams` the ranker actually runs with under ablation `name`.
+
+    `params_for` plus the `no-rca` substitution: the graph term is zeroed and the
+    low-confidence multiplier reverts to 1.0, so ranking falls back to score order. The
+    runner and `rank_with_ablation` both use this, so the two paths cannot drift apart.
+    """
+    params = params_for(name, rca=rca)
+    if name == "no-rca":
+        params = dataclasses.replace(params, w_downstream_depth=0.0, low_confidence_multiplier=1.0)
+    return params
+
+
 def correlation_params_for(name: str, *, base: CorrelationParams) -> CorrelationParams:
     """Return the `CorrelationParams` for ablation `name`."""
     if name != "no-correlation":
@@ -79,10 +92,7 @@ def rank_with_ablation(
     `rank_candidates` function rather than re-implementing here so the offset between
     the two paths is just one flag.
     """
-    params = params_for(name, rca=rca)
-    if name == "no-rca":
-        # Strip the graph term by zeroing the structural weight. Depth + onset still apply.
-        params = dataclasses.replace(params, w_downstream_depth=0.0, low_confidence_multiplier=1.0)
+    params = ranker_params_for(name, rca=rca)
     return rank_candidates(
         incident_id=incident_id,
         symptoms=symptoms,
@@ -105,4 +115,5 @@ __all__ = [
     "is_no_llm",
     "params_for",
     "rank_with_ablation",
+    "ranker_params_for",
 ]

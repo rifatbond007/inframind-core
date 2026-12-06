@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -189,3 +191,89 @@ def test_no_change_correlation_changes_nothing_without_change_events() -> None:
         rca=RCAParams(),
     )
     assert [c.service for c in full] == [c.service for c in ablated]
+
+
+# --- the runner (`--ablation`) -----------------------------------------------------------
+
+
+def _install_synthetic_fixture(repo_paths: tuple[Path, Path], tmp_path: Path) -> str:
+    """Copy the hand-written dev-01 fixture to where the runner looks for it."""
+    import shutil
+
+    sid = "dev-podchaos-01-cartservice-pod-kill"
+    _scenarios, corpus = repo_paths
+    shutil.copytree(corpus / sid, tmp_path / "fixtures" / sid)
+    return sid
+
+
+def _rows(tmp_path: Path) -> list[dict[str, str]]:
+    import csv
+
+    out: list[dict[str, str]] = []
+    for path in sorted((tmp_path / "results" / "phase7").glob("dev_*.csv")):
+        out.extend(csv.DictReader(path.open()))
+    return out
+
+
+def test_main_ablation_writes_one_row_per_ablation_and_repeat(
+    repo_paths: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """`--ablation` adds the four locked ablation rows next to the infra row."""
+    from inframind.evaluation.runner import main as main_mod
+
+    sid = _install_synthetic_fixture(repo_paths, tmp_path)
+    argv = ["--set", "dev", "--ablation", "--allow-blocked", "--no-baselines", "--scenario", sid]
+    assert main_mod.main(argv) == 0
+
+    rows = _rows(tmp_path)
+    by_method = {r["method"]: r for r in rows}
+    assert set(by_method) == {"infra", *ABLATION_NAMES}
+    assert {by_method[n]["method_kind"] for n in ABLATION_NAMES} == {"ablation"}
+    assert by_method["no-rca"]["run_id"] == f"{sid}@1001r0:no-rca"
+    # D1: the no-llm row decides exactly what infra decided.
+    for key in ("detected", "predicted_root_cause", "rank", "top1_correct"):
+        assert by_method["no-llm"][key] == by_method["infra"][key]
+
+
+def test_main_without_ablation_writes_no_ablation_rows(
+    repo_paths: tuple[Path, Path], tmp_path: Path
+) -> None:
+    from inframind.evaluation.runner import main as main_mod
+
+    sid = _install_synthetic_fixture(repo_paths, tmp_path)
+    assert (
+        main_mod.main(["--set", "dev", "--allow-blocked", "--no-baselines", "--scenario", sid]) == 0
+    )
+    assert {r["method"] for r in _rows(tmp_path)} == {"infra"}
+
+
+def test_a_no_llm_row_that_differs_from_infra_fails_the_run(
+    repo_paths: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If model output ever leaked into ranking, the run stops (exit 7) and writes nothing."""
+    import dataclasses
+
+    from inframind.evaluation.runner import main as main_mod
+
+    real = main_mod.replay_run
+
+    def leaky(*args: Any, **kwargs: Any):
+        row = real(*args, **kwargs)
+        if kwargs["method"] == "no-llm":
+            return dataclasses.replace(row, predicted_root_cause="leaked", rank=0)
+        return row
+
+    monkeypatch.setattr(main_mod, "replay_run", leaky)
+    sid = _install_synthetic_fixture(repo_paths, tmp_path)
+    argv = ["--set", "dev", "--ablation", "--allow-blocked", "--no-baselines", "--scenario", sid]
+    assert main_mod.main(argv) == 7
+    assert not (tmp_path / "results" / "phase7" / "summary.json").exists()
+
+
+def test_ranker_params_for_no_rca_strips_the_graph_term() -> None:
+    from inframind.evaluation.ablations import ranker_params_for
+
+    rca = RCAParams()
+    stripped = ranker_params_for("no-rca", rca=rca)
+    assert stripped.w_downstream_depth == 0.0 and stripped.low_confidence_multiplier == 1.0
+    assert ranker_params_for("no-llm", rca=rca) is rca

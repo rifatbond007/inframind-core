@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -306,6 +307,74 @@ def _dirty_baseline(spec: ScenarioSpec, fixture_dir: Path, repeat: int) -> bool:
     return problem is not None
 
 
+class D1InvariantError(RuntimeError):
+    """The `no-llm` ablation ranked differently from InfraMind: model output leaked (D1)."""
+
+
+def _run_ablations(
+    fixture_dir: Path,
+    *,
+    spec: ScenarioSpec,
+    params: EvalParams,
+    seed: int,
+    repeat: int,
+    infra_row: ResultRow,
+) -> list[ResultRow]:
+    """Replay one fixture once per ablation (standard 10.6). One row per ablation.
+
+    Each ablation is one substitution into the same `replay_run`: `no-correlation` turns
+    incident grouping off, `no-rca` and `no-change-correlation` change the ranker weights
+    (`ranker_params_for`), and `no-llm` runs the pipeline with no summary stage.
+
+    Raises:
+        D1InvariantError: the `no-llm` row's ranking differs from the `infra` row's.
+    """
+    from inframind.correlation.config import CorrelationParams
+    from inframind.rca.config import RCAParams
+
+    from ..ablations import (
+        ABLATION_NAMES,
+        correlation_params_for,
+        is_no_llm,
+        ranker_params_for,
+    )
+
+    rows: list[ResultRow] = []
+    for name in ABLATION_NAMES:
+        row = replay_run(
+            fixture_dir,
+            spec=spec,
+            scorer=default_scorer,
+            method=name,
+            method_kind="ablation",
+            run_id=make_run_id(spec=spec, seed=seed, repeat=repeat, method=name),
+            seed=seed,
+            repeat=repeat,
+            params=params,
+            rca_params=ranker_params_for(name, rca=RCAParams()),
+            correlation_params=correlation_params_for(name, base=CorrelationParams()),
+        )
+        if is_no_llm(name) and _ranking(row) != _ranking(infra_row):
+            raise D1InvariantError(
+                f"{infra_row.run_id}: no-llm ranked {_ranking(row)}, "
+                f"infra ranked {_ranking(infra_row)} (D1: the LLM must not decide)"
+            )
+        rows.append(row)
+    return rows
+
+
+def _ranking(row: ResultRow) -> tuple[object, ...]:
+    """What the D1 check compares: every decision field of a row."""
+    return (
+        row.detected,
+        row.predicted_root_cause,
+        row.rank,
+        row.top1_correct,
+        row.top3_correct,
+        row.detection_latency_s,
+    )
+
+
 def _run_one(
     *,
     spec: ScenarioSpec,
@@ -344,6 +413,18 @@ def _run_one(
         params=params,
     )
     rows = [infra_row]
+
+    if run_ablations:
+        rows.extend(
+            _run_ablations(
+                fixture_dir,
+                spec=spec,
+                params=params,
+                seed=seed,
+                repeat=repeat,
+                infra_row=infra_row,
+            )
+        )
 
     if run_baselines:
         trace = replay_trace(fixture_dir, params=params)
@@ -471,17 +552,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     configure_logging()
     params = load_eval_params()
-    # CLI flags override the env-derived params.
+    # CLI flags override the env-derived params. Ablations run only with `--ablation`.
     if args.allow_blocked:
-        from dataclasses import replace
-
         params = replace(params, allow_blocked=True)
     if args.allow_overwrite:
-        from dataclasses import replace
-
         params = replace(params, allow_overwrite=True)
-    if args.ablation:
-        params = replace(params, run_ablations=True) if hasattr(params, "run_ablations") else params
 
     # The soak set is never mixed with dev/test: `--soak` replaces `--set`.
     sets = ("soak",) if args.soak else eval_set_or_all(args.set)
@@ -540,13 +615,17 @@ def main(argv: list[str] | None = None) -> int:
             if spec.is_blocked and not params.allow_blocked:
                 continue
             for repeat in range(params.repeats):
-                rows = _run_one(
-                    spec=spec,
-                    params=params,
-                    repeat=repeat,
-                    run_baselines=params.run_baselines and not args.no_baselines,
-                    run_ablations=args.ablation,
-                )
+                try:
+                    rows = _run_one(
+                        spec=spec,
+                        params=params,
+                        repeat=repeat,
+                        run_baselines=params.run_baselines and not args.no_baselines,
+                        run_ablations=args.ablation,
+                    )
+                except D1InvariantError as e:
+                    log.error("d1_invariant_violated", error=str(e))
+                    return 7
                 all_rows.extend(rows)
 
     if args.dry_run or args.live:
@@ -568,7 +647,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["INFRA_METHOD", "SOAK_METHOD", "build_parser", "main", "parse_args"]
+__all__ = ["INFRA_METHOD", "SOAK_METHOD", "D1InvariantError", "build_parser", "main", "parse_args"]
 
 
 if __name__ == "__main__":

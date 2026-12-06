@@ -254,7 +254,18 @@ service set raises `EmptyServiceSet`.
 | `no-change-correlation` | `RCAParams.w_change_correlation = 0.0`. |
 
 `ABLATION_NAMES` is locked: `("no-correlation", "no-rca", "no-llm", "no-change-correlation")`.
-Each is a one-line substitution into `replay_run`; each is unit-tested.
+Each is a one-line substitution into `replay_run`; each is unit-tested. `--ablation`
+(`make eval-ablation`) replays every scored fixture once per ablation and writes one
+`method_kind: ablation` row each, next to the `infra` row (`runner/main.py`
+`_run_ablations`; `ranker_params_for` / `correlation_params_for` pick the parameters).
+
+Two limits of the replay, to state with the numbers:
+
+* `no-change-correlation` can only differ on fixtures that carry `changes.json` (recorded
+  after D22). No dev fixture does, so on dev it equals `infra` by construction.
+* `no-correlation` ranks every incident of the fixture together, as `infra` does, so it
+  changes neither top-1 nor detection latency. What correlation buys is fewer incidents
+  (and alerts) per fault, which these rows do not measure.
 
 ### The D1 invariant — `no-llm` cannot change the ranking
 
@@ -262,7 +273,8 @@ Each is a one-line substitution into `replay_run`; each is unit-tested.
 **top-1 accuracy must be byte-identical with and without it.** If it is not, a code
 path is leaking model output into a decision — that is a bug this ablation exists to
 catch. The invariant is asserted in `tests/unit/evaluation/test_ablations.py` on a
-hand-built graph + anomalies.
+hand-built graph + anomalies, and on every real fixture at run time: a `no-llm` row whose
+decision differs from the `infra` row stops the run with exit code 7 and writes nothing.
 
 ## 10.6b The soak window — false alarms per hour (D6)
 
@@ -350,6 +362,7 @@ Exit codes:
 | 4 | The results directory exists and `--allow-overwrite` was not set. |
 | 5 | `--live`: not a `kind-*` context, no kubectl, or a recording failed. |
 | 6 | `--soak`: no soak fixture is recorded (nothing is written; record one first). |
+| 7 | `--ablation`: a `no-llm` row decided differently from `infra` (D1 violated). |
 
 `--dry-run` prints the resolved plan (per-scenario row count, baseline list, ablation list)
 and exits 0 without writing anything.
