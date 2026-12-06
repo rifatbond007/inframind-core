@@ -349,15 +349,15 @@ smoke-testbed: ## verify the P1 → P2 gate (6 checks; see testbed/README.md §4
 # Override knobs (all via `INFRAMIND_EVAL_*` env keys, see standards 10 §10.7):
 #   make eval REPEATS=3 ALLOW_BLOCKED=1     # make-var shortcuts
 #   INFRAMIND_EVAL_ALLOW_OVERWRITE=1 make eval-all
-.PHONY: eval eval-all eval-soak eval-ablation eval-live paper
+.PHONY: eval eval-all eval-soak eval-ablation eval-live eval-live-soak paper
 eval: ## replay the dev set through InfraMind + 6 baselines (default repeats=5, INFRAMIND_EVAL_* honoured)
 	$(PY) -m inframind.evaluation.runner.main --set dev
 
 eval-all: ## replay dev + test. The scored-once run (D6 source of truth).
 	$(PY) -m inframind.evaluation.runner.main --set all
 
-eval-soak: ## replay a fault-free window on the dev set to measure the false-positive rate (D6).
-	$(PY) -m inframind.evaluation.runner.main --set dev --soak
+eval-soak: ## score the recorded fault-free soak window: false alarms per hour -> soak.json (D6).
+	$(PY) -m inframind.evaluation.runner.main --soak
 
 eval-ablation: ## the four locked ablations on the dev set (asserts the D1 no-llm invariant).
 	$(PY) -m inframind.evaluation.runner.main --set dev --ablation
@@ -366,6 +366,9 @@ EVAL_SET ?= dev
 SCENARIO ?=
 eval-live: ## human-run: record real fixtures on kind-inframind (EVAL_SET=dev|test|all, SCENARIO=<id>). Needs `make up`.
 	$(PY) -m inframind.evaluation.runner.main --set $(EVAL_SET) --live $(if $(SCENARIO),--scenario $(SCENARIO))
+
+eval-live-soak: ## human-run: record the 45-min fault-free soak window (D6). Needs `make up` + `make loadgen-on`.
+	$(PY) -m inframind.evaluation.runner.main --soak --live
 
 .PHONY: paper
 paper: ## build the paper artifact (not implemented yet — Phase P9)

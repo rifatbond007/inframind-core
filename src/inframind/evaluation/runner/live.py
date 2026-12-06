@@ -25,6 +25,9 @@ One recording (`LiveRunner.run_scenario`):
    not proof: on this kind runtime every `container-kill` was accepted and then failed
    (`expected docker:// but got containerd://`), and five fault-free periods were recorded
    as dev-02 before this check existed.
+   A soak scenario (`fault_type: none`, D6) skips this step: `onset_ts` marks the start
+   of a fault-free window of `duration_s`, and the fixture's `meta.json` says
+   `"fault_free": true`.
 3. **Hold** for `duration_s`, then **revert** (delete the CR / `kubectl rollout undo`). The
    revert runs in a `finally`, and every CR also carries a Chaos Mesh `duration`, so a
    crashed recorder cannot leave a fault behind.
@@ -541,14 +544,25 @@ class LiveRunner:
         self._fetch_changes(probe_end - timedelta(seconds=60), probe_end)
 
         onset = self._now()
-        log.info("live_fault_inject", scenario_id=spec.scenario_id, repeat=repeat)
-        self._mark_fault(record_to, onset, spec)
-        revert = self._inject(spec, repeat)
-        try:
+        if spec.is_soak:  # the fault-free window (D6): record it, inject nothing
+            log.info(
+                "live_soak_start",
+                scenario_id=spec.scenario_id,
+                repeat=repeat,
+                window_s=spec.duration_s,
+            )
+            self._mark_fault(record_to, onset, spec)
             self._sleep(spec.duration_s)
-        finally:
-            revert()
-            log.info("live_fault_reverted", scenario_id=spec.scenario_id, repeat=repeat)
+            log.info("live_soak_end", scenario_id=spec.scenario_id, repeat=repeat)
+        else:
+            log.info("live_fault_inject", scenario_id=spec.scenario_id, repeat=repeat)
+            self._mark_fault(record_to, onset, spec)
+            revert = self._inject(spec, repeat)
+            try:
+                self._sleep(spec.duration_s)
+            finally:
+                revert()
+                log.info("live_fault_reverted", scenario_id=spec.scenario_id, repeat=repeat)
 
         self._sleep(spec.cooldown_s + self._params.settle_s)
         end = self._now()
@@ -565,7 +579,9 @@ class LiveRunner:
             window_s=spec.duration_s + spec.cooldown_s,
             recorded_at=end,
         )
-        self._write(record_to, signals, graph, meta, pre_s=pre_s, changes=changes)
+        self._write(
+            record_to, signals, graph, meta, pre_s=pre_s, changes=changes, fault_free=spec.is_soak
+        )
         edges = len(graph.snapshot()["edges"])
         log.info(
             "live_fixture_recorded",
@@ -738,8 +754,13 @@ class LiveRunner:
         *,
         pre_s: float,
         changes: Sequence[ChangeEvent] = (),
+        fault_free: bool = False,
     ) -> None:
-        """Write the signals, graph, `changes.json` and `meta.json` (meta last: completion)."""
+        """Write the signals, graph, `changes.json` and `meta.json` (meta last: completion).
+
+        A soak window's `meta.json` carries `"fault_free": true`: nothing was injected, and
+        `onset_ts` is the start of the window rather than of a fault.
+        """
         if not signals:
             raise LiveRunnerError(f"{meta.scenario_id}: no signals in the recorded window")
         record_to.mkdir(parents=True, exist_ok=True)
@@ -752,6 +773,7 @@ class LiveRunner:
             "recorded_live": True,
             "changes_recorded": True,
             "change_events": len(changes),
+            **({"fault_free": True} if fault_free else {}),
         }
         (record_to / "meta.json").write_text(json.dumps(provenance, indent=2) + "\n")
         (record_to / FAULT_MARKER).unlink(missing_ok=True)

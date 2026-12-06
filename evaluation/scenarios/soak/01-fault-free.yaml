@@ -1,0 +1,18 @@
+# Soak window 01 — fault-free (D6): measures false alarms per hour.
+# Nothing is injected. Record it with Boutique's load generator on (`make loadgen-on`) and
+# nothing else running, with `make eval-live-soak`; score it with `make eval-soak`. Every
+# incident InfraMind opens inside the window is a false alarm.
+scenario_id: soak-01-fault-free
+set: soak
+seed: 3001
+fault_type: none
+target_service: ""
+target_namespace: default
+duration_s: 2700
+warmup_s: 60
+cooldown_s: 0
+expected_root_cause: ""
+expected_affected_services: []
+metrics_to_assert: []
+repeats: 1
+status: runnable

@@ -9,7 +9,8 @@ src/inframind/evaluation/
 ├── __init__.py         public surface: baselines, ablations, schema, scoring, runner
 ├── config.py           EvalParams, load_eval_params — INFRAMIND_EVAL_* env keys
 ├── schema.py           ChaosSpec, ScenarioSpec, ResultRow, FixtureMeta (all frozen)
-├── scenarios.py        YAML loader, dev/test split enforcement, blocked marker
+├── scenarios.py        YAML loader, dev/test split enforcement, blocked marker, soak rules
+├── soak.py             fault-free soak window: false alarms per hour -> soak.json (10.6b)
 ├── scoring.py          top-1 / top-3 / MRR / latency / FPR; MethodAggregate
 ├── ablations.py        no-correlation / no-rca / no-llm / no-change-correlation
 ├── report.py           write_all: CSVs + summary.json + README, refuses unprovenanceed rows
@@ -263,6 +264,28 @@ path is leaking model output into a decision — that is a bug this ablation exi
 catch. The invariant is asserted in `tests/unit/evaluation/test_ablations.py` on a
 hand-built graph + anomalies.
 
+## 10.6b The soak window — false alarms per hour (D6)
+
+The soak set lives in `evaluation/scenarios/soak/` and is **never** part of the dev/test
+accuracy numbers: `--soak` replaces `--set`, and its result goes to `soak.json`, not
+`summary.json`. A soak scenario declares `set: soak` and `fault_type: none`, carries no
+`chaos`, `config_change` or `expected_root_cause`, has a 30-60 min `duration_s`, and needs
+one repeat; anything else is a load error.
+
+* **Record** (`make eval-live-soak`, load generator on): the recorder applies every guard
+  a fault recording does (unbroken baseline, traffic, change log) and then records the
+  window **without injecting anything**. `meta.json` carries `"fault_free": true`;
+  `onset_ts` is the start of the window and `window_s` its length.
+* **Score** (`make eval-soak`): the signals are replayed through the **live** detection +
+  correlation defaults (`detect_incidents` with `CorrelationParams()`). Not the fault
+  replay's correlation window, which is widened to the scenario window: over 45 minutes
+  that would merge separate false alarms into one. Every distinct incident that opens
+  inside the window is a false alarm; incidents that open in the baseline before it are
+  not counted (the detectors start cold there, as on every fixture).
+* **Report**: `soak.json` holds the pooled `false_alarms_per_hour`, each run's incidents
+  (id, opened_at, services), and, for the D7 raw-Alertmanager baseline, the distinct
+  `(alertname, service)` alerts that fired in the same window.
+
 ## 10.7 EvalParams — environment
 
 `EvalParams` honours the `INFRAMIND_EVAL_*` prefix (uses `inframind.common.config.load_prefixed`):
@@ -291,16 +314,16 @@ eval:            ## Replay the dev set through InfraMind + all baselines
 eval-all:        ## Dev + test. The scored-once run.
 	$(RUN) -m inframind.evaluation.runner.main --set all
 
-eval-soak:       ## Fault-free window; measures the false-positive rate (D6).
-	$(RUN) -m inframind.evaluation.runner.main --set dev --soak
+eval-soak:       ## Score the recorded fault-free window: false alarms per hour (D6).
+	$(RUN) -m inframind.evaluation.runner.main --soak
 
 eval-ablation:   ## The four ablations.
 	$(RUN) -m inframind.evaluation.runner.main --set dev --ablation
 ```
 
-All four replay. `make eval-live [EVAL_SET=dev|test|all] [SCENARIO=<id>]` is the only
-target that reaches for `kubectl`; it records fixtures and is run by a human against
-`kind-inframind` after `make up`.
+All four replay. `make eval-live [EVAL_SET=dev|test|all] [SCENARIO=<id>]` and
+`make eval-live-soak` are the only targets that reach for `kubectl`; they record fixtures
+and are run by a human against `kind-inframind` after `make up` and `make loadgen-on`.
 
 ## 10.9 The `runner.main` CLI
 
@@ -326,6 +349,7 @@ Exit codes:
 | 3 | A blocked scenario was present and `--allow-blocked` was not set. |
 | 4 | The results directory exists and `--allow-overwrite` was not set. |
 | 5 | `--live`: not a `kind-*` context, no kubectl, or a recording failed. |
+| 6 | `--soak`: no soak fixture is recorded (nothing is written; record one first). |
 
 `--dry-run` prints the resolved plan (per-scenario row count, baseline list, ablation list)
 and exits 0 without writing anything.

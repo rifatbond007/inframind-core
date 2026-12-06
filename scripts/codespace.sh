@@ -116,7 +116,7 @@ cmd_run() {
   warn_unsynced
   args="$(printf '%q ' "$@")"
   for goal in "$@"; do
-    [ "$goal" = "eval-live" ] && detached=1
+    case "$goal" in eval-live | eval-live-soak) detached=1 ;; esac
   done
   log_info "codespace $cs: make $* (origin/$b)"
   local sync="cd $WORKDIR && git fetch -q origin && git checkout -q $b && git merge -q --ff-only origin/$b"

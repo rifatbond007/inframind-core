@@ -4,6 +4,7 @@
 # the codespace, with the command-line variables (EVAL_SET=..., SCENARIO=...).
 #   make up                              -> make up                (in the codespace)
 #   make eval-live EVAL_SET=test SCENARIO=x  -> detached recording  (in the codespace)
+#   make eval-live-soak                      -> detached soak recording (in the codespace)
 #   make down                            -> make down, then the codespace is stopped
 
 REMOTE_LOCAL_GOALS := remote-on remote-off remote-status codespace-%

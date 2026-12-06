@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Fault-free soak run (D6): `make eval-live-soak` records a 45-minute window with nothing
+  injected (`evaluation/scenarios/soak/`), and `make eval-soak` scores it as false alarms
+  per hour, next to the raw Alertmanager alerts in the same window, into `soak.json`.
+  `--soak` was accepted before but did nothing.
 - Live incidents are stored in Postgres, explained by a hosted LLM (Groq via an
   OpenAI-compatible API) and alerted, with every LLM call and alert in the audit log (D28).
 - `GET /incidents/{id}` returns `summary_text` and `alerts`.

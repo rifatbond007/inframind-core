@@ -884,3 +884,24 @@ def test_replay_ranks_with_the_recorded_change_events(
     assert trace.change_events == [rollout]
     (target / "changes.json").unlink()
     assert replay.replay_trace(target, params=EvalParams()).change_events == []
+
+
+def test_a_soak_window_is_recorded_without_touching_the_cluster(tmp_path: Path) -> None:
+    """D6 soak: same baseline and change log as a fault, but no kubectl apply at all."""
+    (spec,) = load_set("soak")
+    redis = fakeredis.FakeRedis()
+    _seed_bus(redis, history_s=900, run_s=int(spec.duration_s) + 60)
+    clock, kubectl = FakeClock(T0), FakeKubectl()
+    target = tmp_path / spec.scenario_id / "r0"
+
+    recording = _runner(redis, clock, kubectl, tmp_path).run_scenario(
+        spec, repeat=0, record_to=target
+    )
+
+    assert kubectl.verbs() == []  # nothing injected, nothing reverted
+    assert clock.slept == [spec.duration_s, spec.cooldown_s + 45.0]
+    meta = json.loads((target / "meta.json").read_text())
+    assert meta["fault_free"] is True and meta["changes_recorded"] is True
+    assert meta["window_s"] == spec.duration_s
+    assert recording.signal_count > 0
+    assert not (target / FAULT_MARKER).exists()  # removed once the fixture is complete

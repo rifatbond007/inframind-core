@@ -24,7 +24,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-ScenarioSet = Literal["dev", "test"]
+#: `soak` holds the fault-free window that measures false alarms per hour (D6); it is
+#: never part of the dev/test accuracy numbers.
+ScenarioSet = Literal["dev", "test", "soak"]
+
+#: The `fault_type` of a soak scenario: nothing is injected.
+FAULT_FREE = "none"
 MethodKind = Literal["infra", "baseline", "ablation"]
 
 
@@ -82,6 +87,11 @@ class ScenarioSpec:
     def is_blocked(self) -> bool:
         """True when this scenario cannot run until a locked decision resolves."""
         return self.status == "blocked"
+
+    @property
+    def is_soak(self) -> bool:
+        """True for the fault-free soak window (D6): nothing is injected or ranked."""
+        return self.fault_type == FAULT_FREE
 
     @property
     def fixture_dirname(self) -> str:
@@ -184,6 +194,7 @@ def _parse_ts(value: Any) -> datetime:
 
 
 __all__ = [
+    "FAULT_FREE",
     "ChaosSpec",
     "FixtureMeta",
     "MethodKind",

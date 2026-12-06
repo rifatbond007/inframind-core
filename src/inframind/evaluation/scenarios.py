@@ -11,6 +11,9 @@ Two invariants the loader exists to enforce:
   and carries a `config_change` block instead; a scenario with neither is a load error.
 * **The fault must be one Chaos Mesh can apply** (`CHAOS_ACTIONS`), aimed at
   `target_service`.
+* **A soak scenario injects nothing** (D6): it lives in `soak/`, declares `set: soak` and
+  `fault_type: none`, carries no `chaos`, no `config_change` and no `expected_root_cause`,
+  and needs one repeat (one 30-60 min window), not five.
 
 Blocked scenarios (D2-Chaos-runtime) load normally and carry `status: blocked`. The runner
 refuses to score them unless `allow_blocked`, and when allowed it writes rows marked
@@ -30,13 +33,16 @@ from inframind.common.exceptions import InfraMindError
 from inframind.common.logging import get_logger
 
 from .config import EvalParams
-from .schema import ChaosSpec, ScenarioSet, ScenarioSpec
+from .schema import FAULT_FREE, ChaosSpec, ScenarioSet, ScenarioSpec
 
 log = get_logger(__name__)
 
 #: Repository root, so scenario paths resolve the same way regardless of cwd.
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_SCENARIO_ROOT = REPO_ROOT / "evaluation" / "scenarios"
+
+#: The scenario sets, one directory each. `soak` is the fault-free FPR window (D6).
+SCENARIO_SETS: tuple[str, ...] = ("dev", "test", "soak")
 
 #: The block reason pinned for the 4 scenarios D2-Chaos-runtime makes unrunnable.
 BLOCKED_REASON = "d2_chaos_runtime_docker"
@@ -88,8 +94,10 @@ def parse_scenario(raw: dict[str, Any], *, source: str) -> ScenarioSpec:
         raise ScenarioError(f"{source}: missing required key(s) {missing}")
 
     set_value = raw["set"]
-    if set_value not in ("dev", "test"):
-        raise ScenarioError(f"{source}: set must be 'dev' or 'test', got {set_value!r}")
+    if set_value not in SCENARIO_SETS:
+        raise ScenarioError(
+            f"{source}: set must be one of {list(SCENARIO_SETS)}, got {set_value!r}"
+        )
 
     chaos_raw = raw.get("chaos") or {}
     status = raw.get("status", "runnable")
@@ -128,12 +136,33 @@ def parse_scenario(raw: dict[str, Any], *, source: str) -> ScenarioSpec:
     except (TypeError, ValueError) as e:
         raise ScenarioError(f"{source}: field type error: {e}") from e
 
-    if spec.repeats < 5:
-        raise ScenarioError(f"{source}: repeats must be ≥5 per D6, got {spec.repeats}")
     if spec.is_blocked and not spec.block_reason:
         raise ScenarioError(f"{source}: a blocked scenario must declare block_reason")
+    if spec.set == "soak" or spec.is_soak:
+        _check_soak(spec, source=source)
+        return spec
+    if spec.repeats < 5:
+        raise ScenarioError(f"{source}: repeats must be ≥5 per D6, got {spec.repeats}")
     _check_fault(spec, source=source)
     return spec
+
+
+def _check_soak(spec: ScenarioSpec, *, source: str) -> None:
+    """A soak window injects nothing and has no right answer; anything else is a load error."""
+    if spec.set != "soak" or not spec.is_soak:
+        raise ScenarioError(
+            f"{source}: a soak scenario needs both `set: soak` and `fault_type: {FAULT_FREE}`"
+        )
+    if spec.chaos.kind or spec.config_change:
+        raise ScenarioError(f"{source}: a soak scenario must not inject a fault")
+    if spec.expected_root_cause:
+        raise ScenarioError(f"{source}: a soak scenario has no expected_root_cause")
+    if spec.repeats < 1:
+        raise ScenarioError(f"{source}: repeats must be ≥1, got {spec.repeats}")
+    if spec.duration_s < 1800:
+        raise ScenarioError(
+            f"{source}: a soak window is 30-60 min per D6, got duration_s={spec.duration_s:g}"
+        )
 
 
 def _check_fault(spec: ScenarioSpec, *, source: str) -> None:
@@ -185,8 +214,8 @@ def load_set(
             file is malformed.
     """
     scenario_set = scenario_set  # narrow the type for the index below
-    if scenario_set not in ("dev", "test"):
-        raise ScenarioError(f"unknown scenario set {scenario_set!r}; expected dev|test")
+    if scenario_set not in SCENARIO_SETS:
+        raise ScenarioError(f"unknown scenario set {scenario_set!r}; expected dev|test|soak")
 
     base = root or DEFAULT_SCENARIO_ROOT
     directory = base / scenario_set
@@ -253,6 +282,7 @@ def _debug_dump(spec: ScenarioSpec) -> str:
 __all__ = [
     "BLOCKED_REASON",
     "DEFAULT_SCENARIO_ROOT",
+    "SCENARIO_SETS",
     "ScenarioError",
     "assert_disjoint",
     "blocked",

@@ -9,6 +9,10 @@ Orchestration, nothing more:
 5. Run each baseline and each ablation over the same fixture.
 6. Score, aggregate, write the report.
 
+`--soak` works on the fault-free soak set instead (D6): it replays each soak fixture and
+writes false alarms per hour to `soak.json` (`evaluation/soak.py`); with `--live` it records
+the window (nothing is injected).
+
 `--live` records instead of scoring: for every selected scenario and repeat it injects the
 fault on the kind testbed and writes `evaluation/fixtures/<scenario>/r<repeat>/`
 (`runner/live.py`); a later replay scores those recordings. It is human-run only
@@ -42,6 +46,7 @@ from ..config import EvalParams, eval_set_or_all, load_eval_params
 from ..scenarios import ScenarioError, load_set, runnable
 from ..schema import ResultRow, ScenarioSpec
 from ..scoring import default_scorer
+from ..soak import SOAK_METHOD
 from .replay import (
     ReplayTrace,
     has_signals,
@@ -55,9 +60,6 @@ log = get_logger(__name__)
 #: The method name InfraMind's own pipeline produces.
 INFRA_METHOD = "infra"
 
-#: The soak method name: the fault-free window run that measures the FPR.
-SOAK_METHOD = "soak"
-
 
 def build_parser() -> argparse.ArgumentParser:
     """Return the CLI argument parser."""
@@ -66,7 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Replay InfraMind evaluation scenarios and score against the D7 baselines.",
     )
     parser.add_argument("--set", default=None, help="dev | test | all (default: dev)")
-    parser.add_argument("--soak", action="store_true", help="run the fault-free soak window")
+    parser.add_argument(
+        "--soak",
+        action="store_true",
+        help="the fault-free soak set (D6): false alarms per hour; with --live, record it",
+    )
     parser.add_argument("--ablation", action="store_true", help="run the four ablations")
     parser.add_argument("--no-baselines", action="store_true", help="skip the six D7 baselines")
     parser.add_argument(
@@ -354,6 +360,54 @@ def _run_one(
     return rows
 
 
+def _repeats(spec: ScenarioSpec, params: EvalParams) -> int:
+    """Recordings per scenario: the D6 five for a fault, the scenario's own for a soak window."""
+    return spec.repeats if spec.is_soak else params.repeats
+
+
+def _run_soak(specs: Sequence[ScenarioSpec], params: EvalParams) -> int:
+    """Score every recorded soak window and write `soak.json`. Returns an exit code."""
+    from ..scenarios import fixture_dir_for
+    from ..soak import score_soak, write_soak
+
+    runs = []
+    for spec in specs:
+        seed = params.seed_override if params.seed_override is not None else spec.seed
+        for repeat in range(_repeats(spec, params)):
+            fixture_dir = fixture_dir_for(spec, params, repeat)
+            if not has_signals(fixture_dir):
+                log.warning(
+                    "fixture_missing",
+                    scenario_id=spec.scenario_id,
+                    repeat=repeat,
+                    fixture_dir=str(fixture_dir),
+                    hint="record it: make loadgen-on, wait 10 min, make eval-live-soak",
+                )
+                continue
+            run = score_soak(fixture_dir, spec=spec, seed=seed, repeat=repeat)
+            log.info(
+                "soak_scored",
+                scenario_id=spec.scenario_id,
+                repeat=repeat,
+                hours=round(run.hours, 3),
+                false_alarms=run.false_alarms,
+                alertmanager_alerts=run.alertmanager_alerts,
+            )
+            runs.append(run)
+    if not runs:
+        log.error("soak_no_fixture", hint="make loadgen-on, wait 10 min, make eval-live-soak")
+        return 6
+    try:
+        path = write_soak(runs, Path(params.results_dir), allow_overwrite=params.allow_overwrite)
+    except FileExistsError as e:
+        log.error("results_dir_exists", error=str(e))
+        return 4
+    hours = sum(r.hours for r in runs)
+    alarms = sum(r.false_alarms for r in runs)
+    print(f"soak: {alarms} false alarm(s) in {hours:.2f} h ({alarms / hours:.2f}/h) -> {path}")
+    return 0
+
+
 def _print_live_plan(specs: Sequence[ScenarioSpec], params: EvalParams) -> None:
     """Print what `--live` would do for each (scenario, repeat), touching nothing.
 
@@ -366,7 +420,7 @@ def _print_live_plan(specs: Sequence[ScenarioSpec], params: EvalParams) -> None:
         if spec.is_blocked and not params.allow_blocked:
             print(f"  {spec.scenario_id}  skip (blocked: {spec.block_reason})")
             continue
-        for repeat in range(params.repeats):
+        for repeat in range(_repeats(spec, params)):
             target = fixture_dir_for(spec, params, repeat)
             if has_signals(target) and not params.allow_overwrite:
                 action = "skip (fixture exists)"
@@ -389,7 +443,7 @@ def _record_live(specs: Sequence[ScenarioSpec], params: EvalParams) -> int:
         if spec.is_blocked and not params.allow_blocked:
             log.info("live_skip_blocked", scenario_id=spec.scenario_id, reason=spec.block_reason)
             continue
-        for repeat in range(params.repeats):
+        for repeat in range(_repeats(spec, params)):
             target = fixture_dir_for(spec, params, repeat)
             if has_signals(target) and not params.allow_overwrite:
                 log.info("live_fixture_exists", scenario_id=spec.scenario_id, repeat=repeat)
@@ -429,7 +483,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.ablation:
         params = replace(params, run_ablations=True) if hasattr(params, "run_ablations") else params
 
-    sets = eval_set_or_all(args.set)
+    # The soak set is never mixed with dev/test: `--soak` replaces `--set`.
+    sets = ("soak",) if args.soak else eval_set_or_all(args.set)
 
     all_rows: list[ResultRow] = []
     for scenario_set in sets:
@@ -460,6 +515,13 @@ def main(argv: list[str] | None = None) -> int:
             if code:
                 return code
             continue
+
+        if args.soak:
+            if args.dry_run:
+                for spec in specs:
+                    print(f"  {spec.scenario_id}  [soak]  {spec.duration_s:g} s fault-free")
+                continue
+            return _run_soak(runnable_specs, params)
 
         if blocked_count and not params.allow_blocked:
             log.error(
