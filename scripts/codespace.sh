@@ -106,6 +106,12 @@ cmd_run() {
   local cs b args detached=0 goal
   cs="$(ensure_cs)"
   wait_ready "$cs"
+  # After a restart the codespace's Docker daemon may be down (.devcontainer/ensure-docker.sh).
+  # (an older checkout may not have the script yet; the sync below brings it)
+  remote "$cs" "f=$WORKDIR/.devcontainer/ensure-docker.sh; if [ -f \$f ]; then bash \$f; else docker info >/dev/null 2>&1; fi" >&2 || {
+    log_fail "docker is not running in the codespace"
+    exit 1
+  }
   b="$(branch)"
   warn_unsynced
   args="$(printf '%q ' "$@")"
