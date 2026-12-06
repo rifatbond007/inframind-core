@@ -104,6 +104,34 @@
           "editorMode": "code",
           "rawSql": "SELECT occurred_at AS time, service || ': ' || kind || ' ' || resource AS text, service AS tags FROM change_events WHERE $__timeFilter(occurred_at) ORDER BY occurred_at"
         }
+      },
+      {
+        "name": "Chaos fault applied",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prometheus}"
+        },
+        "enable": true,
+        "iconColor": "red",
+        "expr": "sum by (namespace) (increase(chaos_controller_manager_emitted_event_total{reason=\"Applied\"}[1m])) > 0",
+        "step": "60s",
+        "titleFormat": "Chaos fault applied",
+        "textFormat": "Chaos Mesh ({{namespace}})",
+        "tagKeys": "namespace"
+      },
+      {
+        "name": "Chaos fault recovered",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${ds_prometheus}"
+        },
+        "enable": true,
+        "iconColor": "green",
+        "expr": "sum by (namespace) (increase(chaos_controller_manager_emitted_event_total{reason=\"Recovered\"}[1m])) > 0",
+        "step": "60s",
+        "titleFormat": "Chaos fault recovered",
+        "textFormat": "Chaos Mesh ({{namespace}})",
+        "tagKeys": "namespace"
       }
     ]
   },
