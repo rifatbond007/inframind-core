@@ -1,0 +1,52 @@
+{
+  "events": [
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T11:34:21.373960Z",
+      "revision": "4",
+      "prev_revision": "3"
+    },
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T11:39:33.938921Z",
+      "revision": "5",
+      "prev_revision": "4"
+    },
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T11:51:19.219131Z",
+      "revision": "6",
+      "prev_revision": "5"
+    },
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T11:56:31.804693Z",
+      "revision": "7",
+      "prev_revision": "6"
+    },
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T12:08:17.098189Z",
+      "revision": "8",
+      "prev_revision": "7"
+    },
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T12:13:29.786472Z",
+      "revision": "9",
+      "prev_revision": "8"
+    }
+  ]
+}
