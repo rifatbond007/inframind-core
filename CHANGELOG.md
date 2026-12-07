@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no-change-correlation) on every scored fixture and stops with exit code 7 if `no-llm`
   ever decides differently from InfraMind (D1). `--ablation` was accepted before but did
   nothing, and crashed on a missing import.
+- Evaluation aggregates report `<metric>_std` (over runs) and `<metric>_ci95` (95% cluster
+  bootstrap over scenarios) for top-1, top-3 and MRR (D6). `make eval-all` now includes the
+  ablations, so the single test-split run carries them.
 - Live incidents are stored in Postgres, explained by a hosted LLM (Groq via an
   OpenAI-compatible API) and alerted, with every LLM call and alert in the audit log (D28).
 - `GET /incidents/{id}` returns `summary_text` and `alerts`.

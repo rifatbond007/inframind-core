@@ -222,6 +222,15 @@ these fields directly and a rename becomes a paper bug.
 detection_latency_s, false_positive, blocked)` is the seam that turns a ranked list into
 a scored row.
 
+### Spread and uncertainty (D6)
+
+Every aggregate also carries, for `top1`, `top3` and `mrr`: `<metric>_std`, the sample
+standard deviation over the runs (run `k` = every scenario's repeat `k`), and
+`<metric>_ci95`, a 95% cluster-bootstrap interval that resamples whole scenarios
+(10,000 resamples, fixed seed), so the five repeats of one scenario never count as five
+independent samples. `scenarios` and `runs` give the coverage. A `null` means too few
+runs or scenarios to compute it.
+
 ## 10.5 The six baselines (D7)
 
 | # | Baseline | What it does | Why it is in the set |
@@ -252,6 +261,9 @@ service set raises `EmptyServiceSet`.
 | `no-rca` | Graph term zeroed; `low_confidence_multiplier` reverts to 1.0. Ranking falls back to score order. |
 | `no-llm` | The summary stage is skipped. |
 | `no-change-correlation` | `RCAParams.w_change_correlation = 0.0`. |
+
+`make eval-all` includes the ablations: the test split is scored once (D6), so its
+ablation rows (`no-change-correlation` only means something there) come from that same run.
 
 `ABLATION_NAMES` is locked: `("no-correlation", "no-rca", "no-llm", "no-change-correlation")`.
 Each is a one-line substitution into `replay_run`; each is unit-tested. `--ablation`
@@ -323,8 +335,8 @@ one repeat; anything else is a load error.
 eval:            ## Replay the dev set through InfraMind + all baselines
 	$(RUN) -m inframind.evaluation.runner.main --set dev
 
-eval-all:        ## Dev + test. The scored-once run.
-	$(RUN) -m inframind.evaluation.runner.main --set all
+eval-all:        ## Dev + test, baselines and ablations. The scored-once run.
+	$(RUN) -m inframind.evaluation.runner.main --set all --ablation
 
 eval-soak:       ## Score the recorded fault-free window: false alarms per hour (D6).
 	$(RUN) -m inframind.evaluation.runner.main --soak

@@ -353,8 +353,8 @@ smoke-testbed: ## verify the P1 → P2 gate (6 checks; see testbed/README.md §4
 eval: ## replay the dev set through InfraMind + 6 baselines (default repeats=5, INFRAMIND_EVAL_* honoured)
 	$(PY) -m inframind.evaluation.runner.main --set dev
 
-eval-all: ## replay dev + test. The scored-once run (D6 source of truth).
-	$(PY) -m inframind.evaluation.runner.main --set all
+eval-all: ## replay dev + test with baselines and ablations. The scored-once run (D6 source of truth).
+	$(PY) -m inframind.evaluation.runner.main --set all --ablation
 
 eval-soak: ## score the recorded fault-free soak window: false alarms per hour -> soak.json (D6).
 	$(PY) -m inframind.evaluation.runner.main --soak

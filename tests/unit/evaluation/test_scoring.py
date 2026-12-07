@@ -215,3 +215,56 @@ def test_default_scorer_marks_blocked_rows() -> None:
     assert row.blocked is True
     assert row.top1_correct is False
     assert row.reciprocal_rank == 0.0
+
+
+# --- spread and uncertainty (D6: mean ± std + 95% CI) ------------------------------------
+
+
+def _hit(scenario: str, repeat: int, hit: bool) -> ResultRow:
+    return _row(
+        scenario_id=scenario,
+        repeat=repeat,
+        run_id=f"{scenario}@1001r{repeat}:infra",
+        top1_correct=hit,
+        top3_correct=hit,
+        reciprocal_rank=1.0 if hit else 0.0,
+    )
+
+
+def test_std_is_over_the_run_means() -> None:
+    """Run k = every scenario's repeat k; std is the sample std of those run means."""
+    import statistics
+
+    from inframind.evaluation.scoring import run_std
+
+    rows = [_hit("a", 0, True), _hit("b", 0, True), _hit("a", 1, True), _hit("b", 1, False)]
+    # run 0 mean 1.0, run 1 mean 0.5
+    assert run_std(rows, lambda r: float(r.top1_correct)) == pytest.approx(
+        statistics.stdev([1.0, 0.5])
+    )
+    assert run_std(rows[:2], lambda r: float(r.top1_correct)) is None  # one run only
+
+
+def test_bootstrap_ci_brackets_the_mean_and_is_deterministic() -> None:
+    from inframind.evaluation.scoring import cluster_bootstrap_ci
+
+    rows = [_hit(s, k, s in "abc") for s in "abcde" for k in range(5)]  # 3 of 5 scenarios hit
+    ci = cluster_bootstrap_ci(rows, lambda r: float(r.top1_correct), resamples=2000)
+    assert ci is not None
+    lo, hi = ci
+    assert 0.0 <= lo <= 0.6 <= hi <= 1.0
+    assert cluster_bootstrap_ci(rows, lambda r: float(r.top1_correct), resamples=2000) == ci
+
+
+def test_bootstrap_ci_needs_two_scenarios() -> None:
+    from inframind.evaluation.scoring import cluster_bootstrap_ci
+
+    rows = [_hit("a", k, True) for k in range(5)]
+    assert cluster_bootstrap_ci(rows, lambda r: float(r.top1_correct)) is None
+
+
+def test_a_perfect_method_has_a_degenerate_interval_and_zero_std() -> None:
+    (agg,) = score([_hit(s, k, True) for s in "abc" for k in range(5)])
+    assert agg.top1 == 1.0 and agg.top1_ci95 == (1.0, 1.0) and agg.top1_std == 0.0
+    assert (agg.scenarios, agg.runs) == (3, 5)
+    assert agg.mrr_ci95 == (1.0, 1.0)
