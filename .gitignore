@@ -81,6 +81,8 @@ Thumbs.db
 # --- evaluation results (large / generated) ---
 evaluation/results/*
 !evaluation/results/.gitkeep
+# The single scored D6 run (make eval-all + make eval-soak): the paper's only number source.
+!evaluation/results/final/
 
 # --- paper build artifacts ---
 paper/build/
