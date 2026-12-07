@@ -1,0 +1,39 @@
+% Source: evaluation/results/final/summary.json .aggregates (scenario_set="dev"; methods infra, deepest_error_span, no-rca)
+%   fields: detected_rate, top1, top1_std, top1_ci95, top3, top3_std, mrr, mrr_std, mrr_ci95.
+% Soak panel: evaluation/results/final/soak.json .aggregate
+%   fields: hours, false_alarms, false_alarms_per_hour, alertmanager_alerts, alertmanager_alerts_per_hour
+%   (service from .runs[0].false_alarms_by_service).
+\begin{table}[t]
+  \centering
+  \caption{Development split and fault-free soak. Dev: mean $\pm$ sample std over 5 runs; 95\% CI over 7 scenarios in brackets; $n=28$ scored repeats (dev-09 has 2 clean repeats). Soak: the 45-min ($0.75$\,h) fault-free window soak-01-fault-free r0.}
+  \label{tab:dev-and-soak}
+  \footnotesize
+  \begin{tabular}{lrrrr}
+    \toprule
+    \multicolumn{5}{l}{\emph{Dev split} --- root-cause ranking} \\
+    \midrule
+    Method & Detected & Top-1 & Top-3 & MRR \\
+    \midrule
+    InfraMind                          & 1.000 & 0.714 $\pm$ 0.099 [0.39, 0.97] & 1.000 $\pm$ 0.000 & 0.857 $\pm$ 0.049 [0.70, 0.98] \\
+    Deepest-error span (best baseline) & 0.893 & 0.643 $\pm$ 0.213 [0.37, 0.88] & 0.893 $\pm$ 0.147 & 0.762 $\pm$ 0.170 [0.60, 0.92] \\
+    No RCA graph (ablation)            & 1.000 & 0.393 $\pm$ 0.137 [0.07, 0.74] & 1.000 $\pm$ 0.000 & 0.696 $\pm$ 0.069 [0.53, 0.87] \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{4pt}
+  \begin{tabular}{rrrrr}
+    \toprule
+    \multicolumn{5}{l}{\emph{Soak} --- fault-free $0.75$\,h window} \\
+    \midrule
+    Window (h) & False alarms & False alarms/h & AM alerts & AM alerts/h \\
+    \midrule
+    0.75 & 1 & 1.333 & 0 & 0.000 \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{2pt}
+  {\scriptsize
+  \begin{flushleft}
+  The single soak false alarm was on \texttt{frontend}; raw Alertmanager (AM) fired no alert over the same window.
+  \end{flushleft}}
+\end{table}
