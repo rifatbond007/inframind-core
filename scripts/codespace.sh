@@ -119,7 +119,11 @@ cmd_run() {
     case "$goal" in eval-live | eval-live-soak) detached=1 ;; esac
   done
   log_info "codespace $cs: make $* (origin/$b)"
-  local sync="cd $WORKDIR && git fetch -q origin && git checkout -q $b && git merge -q --ff-only origin/$b"
+  # A recording leaves its fixture untracked in the codespace; once the laptop commits and
+  # pushes it, the fast-forward would refuse to overwrite it. Drop an untracked fixture file
+  # only when it is byte-identical to the incoming one; any other difference still blocks.
+  local dedupe="for f in \$(git ls-files --others --exclude-standard evaluation/fixtures); do o=\$(git rev-parse -q --verify origin/$b:\$f 2>/dev/null) && [ \"\$o\" = \"\$(git hash-object \$f)\" ] && rm -f \$f; done; true"
+  local sync="cd $WORKDIR && git fetch -q origin && { $dedupe; } && git checkout -q $b && git merge -q --ff-only origin/$b"
   local venv=". .venv/bin/activate"
   if [ "$detached" = 1 ]; then
     # A recording takes hours: run it detached so a dropped laptop connection cannot kill it.
