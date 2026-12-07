@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Fault-free soak run (D6): `make eval-live-soak` records a 45-minute window with nothing
+  injected (`evaluation/scenarios/soak/`), and `make eval-soak` scores it as false alarms
+  per hour, next to the raw Alertmanager alerts in the same window, into `soak.json`.
+  `--soak` was accepted before but did nothing.
+- `make eval-ablation` now runs the four ablations (no-correlation, no-rca, no-llm,
+  no-change-correlation) on every scored fixture and stops with exit code 7 if `no-llm`
+  ever decides differently from InfraMind (D1). `--ablation` was accepted before but did
+  nothing, and crashed on a missing import.
+- Evaluation aggregates report `<metric>_std` (over runs) and `<metric>_ci95` (95% cluster
+  bootstrap over scenarios) for top-1, top-3 and MRR (D6). `make eval-all` now includes the
+  ablations, so the single test-split run carries them.
 - Live incidents are stored in Postgres, explained by a hosted LLM (Groq via an
   OpenAI-compatible API) and alerted, with every LLM call and alert in the audit log (D28).
 - `GET /incidents/{id}` returns `summary_text` and `alerts`.
@@ -30,11 +41,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chart's default dashboards are no longer installed.
 - Recordings: dev-03, dev-08, dev-09, dev-10, dev-11; test-01, test-03, test-06, test-07,
   test-08, test-09 (r0).
+- Remote testbed host (D31, proposed): `make remote-on` runs every make target in a GitHub
+  Codespace (`.devcontainer/`); `make down` also stops it; `make codespace-ports`,
+  `codespace-logs`, `codespace-fetch`. CI publishes the image to
+  `ghcr.io/rifatbond007/inframind-core`; `make image-pull` uses it.
 
 ### Fixed
 - `make eval-live` with `--dry-run` recorded instead of printing the plan; the baseline wait
   counted signals from before a stack restart.
 - `pre-commit run --all-files` rejected the multi-document watcher RBAC manifest.
+- `make help` printed no targets (it read an undefined `$(MAKEFILE)`).
+- `make eval-live` recorded without traffic when Boutique's load generator was off (its
+  default), giving one-edge graphs (test-08, test-09 r0); it now refuses to inject unless the
+  baseline holds at least 100 traced calls. New `make loadgen-on|loadgen-off|loadgen-status`.
 - The LLM key named `LLM_API_KEY` in `.env.example` and Helm was never read.
 - The Docker image shipped no LLM prompt template.
 - Acknowledging/resolving an incident failed (`''::jsonb`), and resolved incidents could

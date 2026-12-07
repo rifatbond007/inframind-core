@@ -1,6 +1,21 @@
 # InfraMind — developer entry point.
 # Run `make help` to see targets.
 
+# --- remote mode (D31) ---
+# `make remote-on` writes .inframind-remote.mk; from then on every target (except the
+# codespace-* / remote-* ones) runs in the GitHub codespace via scripts/remote.mk. Inside the
+# codespace ($CODESPACES=true) the normal body below runs as usual.
+-include .inframind-remote.mk
+ifeq ($(INFRAMIND_REMOTE),codespace)
+ifneq ($(CODESPACES),true)
+INFRAMIND_FORWARD := 1
+endif
+endif
+
+ifdef INFRAMIND_FORWARD
+include scripts/remote.mk
+else
+
 PY     ?= python3
 PIP    ?= $(PY) -m pip
 RUFF   ?= $(PY) -m ruff
@@ -51,7 +66,7 @@ CHAOS_TESTING_NS     ?= chaos-testing
 .PHONY: help
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} \
-		/^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE)
+		/^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 # --- install ---
 .PHONY: install
@@ -221,6 +236,27 @@ boutique-status: ## show Boutique + Redis pods (--context kind-inframind)
 	@kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) \
 		get pods -n default -l app.kubernetes.io/part-of=boutique -o wide
 
+# Boutique's load generator is 0 replicas in the slim profile (memory). Recordings need it:
+# without traffic a fixture's graph has one edge, and `make eval-live` refuses to inject
+# (EvalParams.min_baseline_graph_updates). Turn it on about 10 min before recording.
+.PHONY: loadgen-on loadgen-off loadgen-status
+loadgen-on: ## start Boutique's load generator (needed before eval-live; ~10 min warm-up)
+	@kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) \
+		-n default scale deploy/loadgenerator --replicas=1
+	@kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) \
+		-n default rollout status deploy/loadgenerator --timeout=180s
+	@echo "loadgen-on: traffic started; wait ~10 min before make eval-live"
+
+loadgen-off: ## stop Boutique's load generator (back to the slim default)
+	@kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) \
+		-n default scale deploy/loadgenerator --replicas=0
+
+loadgen-status: ## show the load generator's replicas and pod age
+	@kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) \
+		-n default get deploy/loadgenerator -o custom-columns=REPLICAS:.spec.replicas,READY:.status.readyReplicas --no-headers
+	@kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) \
+		-n default get pods -l app=loadgenerator --no-headers 2>/dev/null || true
+
 boutique-delete: ## delete all Boutique + Redis resources (D5 reset; also handled by make down via cluster delete)
 	@kubectl kustomize testbed/boutique \
 		| kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) \
@@ -313,15 +349,15 @@ smoke-testbed: ## verify the P1 → P2 gate (6 checks; see testbed/README.md §4
 # Override knobs (all via `INFRAMIND_EVAL_*` env keys, see standards 10 §10.7):
 #   make eval REPEATS=3 ALLOW_BLOCKED=1     # make-var shortcuts
 #   INFRAMIND_EVAL_ALLOW_OVERWRITE=1 make eval-all
-.PHONY: eval eval-all eval-soak eval-ablation eval-live paper
+.PHONY: eval eval-all eval-soak eval-ablation eval-live eval-live-soak paper
 eval: ## replay the dev set through InfraMind + 6 baselines (default repeats=5, INFRAMIND_EVAL_* honoured)
 	$(PY) -m inframind.evaluation.runner.main --set dev
 
-eval-all: ## replay dev + test. The scored-once run (D6 source of truth).
-	$(PY) -m inframind.evaluation.runner.main --set all
+eval-all: ## replay dev + test with baselines and ablations. The scored-once run (D6 source of truth).
+	$(PY) -m inframind.evaluation.runner.main --set all --ablation
 
-eval-soak: ## replay a fault-free window on the dev set to measure the false-positive rate (D6).
-	$(PY) -m inframind.evaluation.runner.main --set dev --soak
+eval-soak: ## score the recorded fault-free soak window: false alarms per hour -> soak.json (D6).
+	$(PY) -m inframind.evaluation.runner.main --soak
 
 eval-ablation: ## the four locked ablations on the dev set (asserts the D1 no-llm invariant).
 	$(PY) -m inframind.evaluation.runner.main --set dev --ablation
@@ -330,6 +366,9 @@ EVAL_SET ?= dev
 SCENARIO ?=
 eval-live: ## human-run: record real fixtures on kind-inframind (EVAL_SET=dev|test|all, SCENARIO=<id>). Needs `make up`.
 	$(PY) -m inframind.evaluation.runner.main --set $(EVAL_SET) --live $(if $(SCENARIO),--scenario $(SCENARIO))
+
+eval-live-soak: ## human-run: record the 45-min fault-free soak window (D6). Needs `make up` + `make loadgen-on`.
+	$(PY) -m inframind.evaluation.runner.main --soak --live
 
 .PHONY: paper
 paper: ## build the paper artifact (not implemented yet — Phase P9)
@@ -354,6 +393,24 @@ APP_TAG ?= 0.0.0
 .PHONY: image
 image: ## build the local InfraMind image (inframind:dev) from the root Dockerfile
 	docker build -t inframind:dev .
+
+# CI publishes the image to GHCR on pushes to dev, main and the dev-* branches (D31). Pull
+# the current branch's tag and retag it as inframind:dev, which is what compose runs; on a
+# miss (no CI run yet, no access) fall back to a local build.
+GHCR_IMAGE ?= ghcr.io/rifatbond007/inframind-core
+GHCR_TAG   ?= $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null | tr '/' '-')
+
+.PHONY: image-pull
+image-pull: ## pull this branch's CI-built image from GHCR as inframind:dev (builds on a miss)
+	@if [ -n "$$GITHUB_TOKEN" ]; then \
+	  echo "$$GITHUB_TOKEN" | docker login ghcr.io -u "$${GITHUB_USER:-$$USER}" --password-stdin >/dev/null 2>&1 || true; \
+	fi
+	@if docker pull -q $(GHCR_IMAGE):$(GHCR_TAG) >/dev/null 2>&1; then \
+	  docker tag $(GHCR_IMAGE):$(GHCR_TAG) inframind:dev && echo "image-pull: $(GHCR_IMAGE):$(GHCR_TAG) -> inframind:dev"; \
+	else \
+	  echo "image-pull: $(GHCR_IMAGE):$(GHCR_TAG) not available; building locally"; \
+	  docker build -t inframind:dev .; \
+	fi
 
 .PHONY: hadolint
 hadolint: ## lint the Dockerfile (blocking at warning severity, matching CI)
@@ -396,3 +453,8 @@ up-app: image image-load helm-install ## build the image, load it into kind, and
 app-status: ## show the InfraMind pods and Deployments in the kind cluster
 	kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) \
 	  -n $(APP_NAMESPACE) get deploy,pods,svc -o wide
+
+endif # INFRAMIND_FORWARD
+
+# Codespace management (D31): always available, always runs on this machine.
+include scripts/codespace.mk

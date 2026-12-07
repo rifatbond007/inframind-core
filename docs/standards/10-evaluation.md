@@ -9,7 +9,8 @@ src/inframind/evaluation/
 ├── __init__.py         public surface: baselines, ablations, schema, scoring, runner
 ├── config.py           EvalParams, load_eval_params — INFRAMIND_EVAL_* env keys
 ├── schema.py           ChaosSpec, ScenarioSpec, ResultRow, FixtureMeta (all frozen)
-├── scenarios.py        YAML loader, dev/test split enforcement, blocked marker
+├── scenarios.py        YAML loader, dev/test split enforcement, blocked marker, soak rules
+├── soak.py             fault-free soak window: false alarms per hour -> soak.json (10.6b)
 ├── scoring.py          top-1 / top-3 / MRR / latency / FPR; MethodAggregate
 ├── ablations.py        no-correlation / no-rca / no-llm / no-change-correlation
 ├── report.py           write_all: CSVs + summary.json + README, refuses unprovenanceed rows
@@ -221,6 +222,15 @@ these fields directly and a rename becomes a paper bug.
 detection_latency_s, false_positive, blocked)` is the seam that turns a ranked list into
 a scored row.
 
+### Spread and uncertainty (D6)
+
+Every aggregate also carries, for `top1`, `top3` and `mrr`: `<metric>_std`, the sample
+standard deviation over the runs (run `k` = every scenario's repeat `k`), and
+`<metric>_ci95`, a 95% cluster-bootstrap interval that resamples whole scenarios
+(10,000 resamples, fixed seed), so the five repeats of one scenario never count as five
+independent samples. `scenarios` and `runs` give the coverage. A `null` means too few
+runs or scenarios to compute it.
+
 ## 10.5 The six baselines (D7)
 
 | # | Baseline | What it does | Why it is in the set |
@@ -252,8 +262,22 @@ service set raises `EmptyServiceSet`.
 | `no-llm` | The summary stage is skipped. |
 | `no-change-correlation` | `RCAParams.w_change_correlation = 0.0`. |
 
+`make eval-all` includes the ablations: the test split is scored once (D6), so its
+ablation rows (`no-change-correlation` only means something there) come from that same run.
+
 `ABLATION_NAMES` is locked: `("no-correlation", "no-rca", "no-llm", "no-change-correlation")`.
-Each is a one-line substitution into `replay_run`; each is unit-tested.
+Each is a one-line substitution into `replay_run`; each is unit-tested. `--ablation`
+(`make eval-ablation`) replays every scored fixture once per ablation and writes one
+`method_kind: ablation` row each, next to the `infra` row (`runner/main.py`
+`_run_ablations`; `ranker_params_for` / `correlation_params_for` pick the parameters).
+
+Two limits of the replay, to state with the numbers:
+
+* `no-change-correlation` can only differ on fixtures that carry `changes.json` (recorded
+  after D22). No dev fixture does, so on dev it equals `infra` by construction.
+* `no-correlation` ranks every incident of the fixture together, as `infra` does, so it
+  changes neither top-1 nor detection latency. What correlation buys is fewer incidents
+  (and alerts) per fault, which these rows do not measure.
 
 ### The D1 invariant — `no-llm` cannot change the ranking
 
@@ -261,7 +285,30 @@ Each is a one-line substitution into `replay_run`; each is unit-tested.
 **top-1 accuracy must be byte-identical with and without it.** If it is not, a code
 path is leaking model output into a decision — that is a bug this ablation exists to
 catch. The invariant is asserted in `tests/unit/evaluation/test_ablations.py` on a
-hand-built graph + anomalies.
+hand-built graph + anomalies, and on every real fixture at run time: a `no-llm` row whose
+decision differs from the `infra` row stops the run with exit code 7 and writes nothing.
+
+## 10.6b The soak window — false alarms per hour (D6)
+
+The soak set lives in `evaluation/scenarios/soak/` and is **never** part of the dev/test
+accuracy numbers: `--soak` replaces `--set`, and its result goes to `soak.json`, not
+`summary.json`. A soak scenario declares `set: soak` and `fault_type: none`, carries no
+`chaos`, `config_change` or `expected_root_cause`, has a 30-60 min `duration_s`, and needs
+one repeat; anything else is a load error.
+
+* **Record** (`make eval-live-soak`, load generator on): the recorder applies every guard
+  a fault recording does (unbroken baseline, traffic, change log) and then records the
+  window **without injecting anything**. `meta.json` carries `"fault_free": true`;
+  `onset_ts` is the start of the window and `window_s` its length.
+* **Score** (`make eval-soak`): the signals are replayed through the **live** detection +
+  correlation defaults (`detect_incidents` with `CorrelationParams()`). Not the fault
+  replay's correlation window, which is widened to the scenario window: over 45 minutes
+  that would merge separate false alarms into one. Every distinct incident that opens
+  inside the window is a false alarm; incidents that open in the baseline before it are
+  not counted (the detectors start cold there, as on every fixture).
+* **Report**: `soak.json` holds the pooled `false_alarms_per_hour`, each run's incidents
+  (id, opened_at, services), and, for the D7 raw-Alertmanager baseline, the distinct
+  `(alertname, service)` alerts that fired in the same window.
 
 ## 10.7 EvalParams — environment
 
@@ -280,6 +327,7 @@ hand-built graph + anomalies.
 | `INFRAMIND_EVAL_SETS` | `("dev", "test")` | The set names resolved by `--set all` (advanced; the CLI owns it). |
 | `INFRAMIND_EVAL_RUN_BASELINES` | `true` | Whether the runner reports six baseline rows in addition to `infra`. |
 | `INFRAMIND_EVAL_RUN_ABLATIONS` | `true` | Whether `--ablation` produces the four ablation rows. |
+| `INFRAMIND_EVAL_MIN_BASELINE_GRAPH_UPDATES` | 100 | Live recording only: the traced calls (`stream:graph-updates` entries) the baseline window must hold before a fault is injected; 0 disables. Boutique's load generator is off by default, so run `make loadgen-on` about 10 min before `make eval-live`. |
 
 ## 10.8 Makefile targets
 
@@ -287,19 +335,19 @@ hand-built graph + anomalies.
 eval:            ## Replay the dev set through InfraMind + all baselines
 	$(RUN) -m inframind.evaluation.runner.main --set dev
 
-eval-all:        ## Dev + test. The scored-once run.
-	$(RUN) -m inframind.evaluation.runner.main --set all
+eval-all:        ## Dev + test, baselines and ablations. The scored-once run.
+	$(RUN) -m inframind.evaluation.runner.main --set all --ablation
 
-eval-soak:       ## Fault-free window; measures the false-positive rate (D6).
-	$(RUN) -m inframind.evaluation.runner.main --set dev --soak
+eval-soak:       ## Score the recorded fault-free window: false alarms per hour (D6).
+	$(RUN) -m inframind.evaluation.runner.main --soak
 
 eval-ablation:   ## The four ablations.
 	$(RUN) -m inframind.evaluation.runner.main --set dev --ablation
 ```
 
-All four replay. `make eval-live [EVAL_SET=dev|test|all] [SCENARIO=<id>]` is the only
-target that reaches for `kubectl`; it records fixtures and is run by a human against
-`kind-inframind` after `make up`.
+All four replay. `make eval-live [EVAL_SET=dev|test|all] [SCENARIO=<id>]` and
+`make eval-live-soak` are the only targets that reach for `kubectl`; they record fixtures
+and are run by a human against `kind-inframind` after `make up` and `make loadgen-on`.
 
 ## 10.9 The `runner.main` CLI
 
@@ -325,6 +373,8 @@ Exit codes:
 | 3 | A blocked scenario was present and `--allow-blocked` was not set. |
 | 4 | The results directory exists and `--allow-overwrite` was not set. |
 | 5 | `--live`: not a `kind-*` context, no kubectl, or a recording failed. |
+| 6 | `--soak`: no soak fixture is recorded (nothing is written; record one first). |
+| 7 | `--ablation`: a `no-llm` row decided differently from `infra` (D1 violated). |
 
 `--dry-run` prints the resolved plan (per-scenario row count, baseline list, ablation list)
 and exits 0 without writing anything.

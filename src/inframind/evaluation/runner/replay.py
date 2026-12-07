@@ -268,19 +268,7 @@ def replay_trace(
 
     # The correlation grouping window defaults to 5 minutes; for an evaluation replay we
     # tune it from the scenario's window so two anomalies on the same fault always join.
-    tracker = IncidentTracker(
-        (engine := DetectionEngine.default()).coordinator,
-        _tune_correlation(correlation_params, window_s=window_s),
-    )
-    incidents: list[Incident] = []
-    for signal in signals:
-        for anomaly in engine.process(signal):
-            incidents.extend(tracker.on_anomaly(anomaly))
-        # Mirror the worker's handle(): drive the tracker tick per signal.
-        incidents.extend(tracker.tick(signal.ts))
-        # Mirror the "attach_signal" path so Alertmanager signals are seen by the tracker.
-        if signal.source.value == "alertmanager":
-            tracker.attach_signal(signal)
+    incidents = detect_incidents(signals, _tune_correlation(correlation_params, window_s=window_s))
     # Judge each incident by its LATEST snapshot: every first snapshot is `open`, so "any
     # snapshot open" would keep a blip that resolved minutes before the fault.
     latest: dict[str, Incident] = {}
@@ -297,6 +285,29 @@ def replay_trace(
         noise_incidents=[i for i in incidents if i.id not in live],
         change_events=load_change_events(fixture_dir / CHANGES_JSON),
     )
+
+
+def detect_incidents(
+    signals: Sequence[Signal], correlation_params: CorrelationParams
+) -> list[Incident]:
+    """Every incident revision detection + correlation emit over `signals`, in order.
+
+    The same loop the live detection worker runs: each signal goes through the default
+    detectors, anomalies through the tracker, the tracker ticks on the signal's `ts`, and
+    Alertmanager signals are attached. Fixture replays and the soak window both use it.
+    """
+    engine = DetectionEngine.default()
+    tracker = IncidentTracker(engine.coordinator, correlation_params)
+    incidents: list[Incident] = []
+    for signal in signals:
+        for anomaly in engine.process(signal):
+            incidents.extend(tracker.on_anomaly(anomaly))
+        # Mirror the worker's handle(): drive the tracker tick per signal.
+        incidents.extend(tracker.tick(signal.ts))
+        # Mirror the "attach_signal" path so Alertmanager signals are seen by the tracker.
+        if signal.source.value == "alertmanager":
+            tracker.attach_signal(signal)
+    return incidents
 
 
 def load_change_events(path: Path) -> list[ChangeEvent]:
@@ -465,6 +476,7 @@ __all__ = [
     "Scorer",
     "baseline_problem",
     "compute_fault_window",
+    "detect_incidents",
     "has_signals",
     "load_graph_snapshot",
     "make_run_id",

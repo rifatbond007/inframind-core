@@ -1,0 +1,39 @@
+{
+  "generated_at": "2026-12-07T08:05:20.549361+00:00",
+  "method": "soak",
+  "aggregate": {
+    "windows": 1,
+    "hours": 0.75,
+    "false_alarms": 1,
+    "false_alarms_per_hour": 1.3333333333333333,
+    "alertmanager_alerts": 0,
+    "alertmanager_alerts_per_hour": 0.0
+  },
+  "runs": [
+    {
+      "scenario_id": "soak-01-fault-free",
+      "repeat": 0,
+      "run_id": "soak-01-fault-free@3001r0:soak",
+      "fixture_dir": "evaluation/fixtures/soak-01-fault-free/r0",
+      "window_start": "2026-12-06T14:45:23.483244+00:00",
+      "window_end": "2026-12-06T15:30:23.483244+00:00",
+      "hours": 0.75,
+      "false_alarms": 1,
+      "false_alarms_per_hour": 1.3333333333333333,
+      "false_alarms_by_service": {
+        "frontend": 1
+      },
+      "incidents": [
+        {
+          "incident_id": "01M97RJBZV7CBBD9A3JFDVJWVD",
+          "opened_at": "2026-12-06T15:06:20.646465+00:00",
+          "services": [
+            "frontend"
+          ]
+        }
+      ],
+      "alertmanager_alerts": 0,
+      "alertmanager_alerts_by_name": {}
+    }
+  ]
+}

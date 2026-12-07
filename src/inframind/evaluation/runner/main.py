@@ -9,6 +9,10 @@ Orchestration, nothing more:
 5. Run each baseline and each ablation over the same fixture.
 6. Score, aggregate, write the report.
 
+`--soak` works on the fault-free soak set instead (D6): it replays each soak fixture and
+writes false alarms per hour to `soak.json` (`evaluation/soak.py`); with `--live` it records
+the window (nothing is injected).
+
 `--live` records instead of scoring: for every selected scenario and repeat it injects the
 fault on the kind testbed and writes `evaluation/fixtures/<scenario>/r<repeat>/`
 (`runner/live.py`); a later replay scores those recordings. It is human-run only
@@ -20,6 +24,7 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -42,6 +47,7 @@ from ..config import EvalParams, eval_set_or_all, load_eval_params
 from ..scenarios import ScenarioError, load_set, runnable
 from ..schema import ResultRow, ScenarioSpec
 from ..scoring import default_scorer
+from ..soak import SOAK_METHOD
 from .replay import (
     ReplayTrace,
     has_signals,
@@ -55,9 +61,6 @@ log = get_logger(__name__)
 #: The method name InfraMind's own pipeline produces.
 INFRA_METHOD = "infra"
 
-#: The soak method name: the fault-free window run that measures the FPR.
-SOAK_METHOD = "soak"
-
 
 def build_parser() -> argparse.ArgumentParser:
     """Return the CLI argument parser."""
@@ -66,7 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Replay InfraMind evaluation scenarios and score against the D7 baselines.",
     )
     parser.add_argument("--set", default=None, help="dev | test | all (default: dev)")
-    parser.add_argument("--soak", action="store_true", help="run the fault-free soak window")
+    parser.add_argument(
+        "--soak",
+        action="store_true",
+        help="the fault-free soak set (D6): false alarms per hour; with --live, record it",
+    )
     parser.add_argument("--ablation", action="store_true", help="run the four ablations")
     parser.add_argument("--no-baselines", action="store_true", help="skip the six D7 baselines")
     parser.add_argument(
@@ -300,6 +307,74 @@ def _dirty_baseline(spec: ScenarioSpec, fixture_dir: Path, repeat: int) -> bool:
     return problem is not None
 
 
+class D1InvariantError(RuntimeError):
+    """The `no-llm` ablation ranked differently from InfraMind: model output leaked (D1)."""
+
+
+def _run_ablations(
+    fixture_dir: Path,
+    *,
+    spec: ScenarioSpec,
+    params: EvalParams,
+    seed: int,
+    repeat: int,
+    infra_row: ResultRow,
+) -> list[ResultRow]:
+    """Replay one fixture once per ablation (standard 10.6). One row per ablation.
+
+    Each ablation is one substitution into the same `replay_run`: `no-correlation` turns
+    incident grouping off, `no-rca` and `no-change-correlation` change the ranker weights
+    (`ranker_params_for`), and `no-llm` runs the pipeline with no summary stage.
+
+    Raises:
+        D1InvariantError: the `no-llm` row's ranking differs from the `infra` row's.
+    """
+    from inframind.correlation.config import CorrelationParams
+    from inframind.rca.config import RCAParams
+
+    from ..ablations import (
+        ABLATION_NAMES,
+        correlation_params_for,
+        is_no_llm,
+        ranker_params_for,
+    )
+
+    rows: list[ResultRow] = []
+    for name in ABLATION_NAMES:
+        row = replay_run(
+            fixture_dir,
+            spec=spec,
+            scorer=default_scorer,
+            method=name,
+            method_kind="ablation",
+            run_id=make_run_id(spec=spec, seed=seed, repeat=repeat, method=name),
+            seed=seed,
+            repeat=repeat,
+            params=params,
+            rca_params=ranker_params_for(name, rca=RCAParams()),
+            correlation_params=correlation_params_for(name, base=CorrelationParams()),
+        )
+        if is_no_llm(name) and _ranking(row) != _ranking(infra_row):
+            raise D1InvariantError(
+                f"{infra_row.run_id}: no-llm ranked {_ranking(row)}, "
+                f"infra ranked {_ranking(infra_row)} (D1: the LLM must not decide)"
+            )
+        rows.append(row)
+    return rows
+
+
+def _ranking(row: ResultRow) -> tuple[object, ...]:
+    """What the D1 check compares: every decision field of a row."""
+    return (
+        row.detected,
+        row.predicted_root_cause,
+        row.rank,
+        row.top1_correct,
+        row.top3_correct,
+        row.detection_latency_s,
+    )
+
+
 def _run_one(
     *,
     spec: ScenarioSpec,
@@ -339,6 +414,18 @@ def _run_one(
     )
     rows = [infra_row]
 
+    if run_ablations:
+        rows.extend(
+            _run_ablations(
+                fixture_dir,
+                spec=spec,
+                params=params,
+                seed=seed,
+                repeat=repeat,
+                infra_row=infra_row,
+            )
+        )
+
     if run_baselines:
         trace = replay_trace(fixture_dir, params=params)
         rows.extend(
@@ -354,6 +441,54 @@ def _run_one(
     return rows
 
 
+def _repeats(spec: ScenarioSpec, params: EvalParams) -> int:
+    """Recordings per scenario: the D6 five for a fault, the scenario's own for a soak window."""
+    return spec.repeats if spec.is_soak else params.repeats
+
+
+def _run_soak(specs: Sequence[ScenarioSpec], params: EvalParams) -> int:
+    """Score every recorded soak window and write `soak.json`. Returns an exit code."""
+    from ..scenarios import fixture_dir_for
+    from ..soak import score_soak, write_soak
+
+    runs = []
+    for spec in specs:
+        seed = params.seed_override if params.seed_override is not None else spec.seed
+        for repeat in range(_repeats(spec, params)):
+            fixture_dir = fixture_dir_for(spec, params, repeat)
+            if not has_signals(fixture_dir):
+                log.warning(
+                    "fixture_missing",
+                    scenario_id=spec.scenario_id,
+                    repeat=repeat,
+                    fixture_dir=str(fixture_dir),
+                    hint="record it: make loadgen-on, wait 10 min, make eval-live-soak",
+                )
+                continue
+            run = score_soak(fixture_dir, spec=spec, seed=seed, repeat=repeat)
+            log.info(
+                "soak_scored",
+                scenario_id=spec.scenario_id,
+                repeat=repeat,
+                hours=round(run.hours, 3),
+                false_alarms=run.false_alarms,
+                alertmanager_alerts=run.alertmanager_alerts,
+            )
+            runs.append(run)
+    if not runs:
+        log.error("soak_no_fixture", hint="make loadgen-on, wait 10 min, make eval-live-soak")
+        return 6
+    try:
+        path = write_soak(runs, Path(params.results_dir), allow_overwrite=params.allow_overwrite)
+    except FileExistsError as e:
+        log.error("results_dir_exists", error=str(e))
+        return 4
+    hours = sum(r.hours for r in runs)
+    alarms = sum(r.false_alarms for r in runs)
+    print(f"soak: {alarms} false alarm(s) in {hours:.2f} h ({alarms / hours:.2f}/h) -> {path}")
+    return 0
+
+
 def _print_live_plan(specs: Sequence[ScenarioSpec], params: EvalParams) -> None:
     """Print what `--live` would do for each (scenario, repeat), touching nothing.
 
@@ -366,7 +501,7 @@ def _print_live_plan(specs: Sequence[ScenarioSpec], params: EvalParams) -> None:
         if spec.is_blocked and not params.allow_blocked:
             print(f"  {spec.scenario_id}  skip (blocked: {spec.block_reason})")
             continue
-        for repeat in range(params.repeats):
+        for repeat in range(_repeats(spec, params)):
             target = fixture_dir_for(spec, params, repeat)
             if has_signals(target) and not params.allow_overwrite:
                 action = "skip (fixture exists)"
@@ -389,7 +524,7 @@ def _record_live(specs: Sequence[ScenarioSpec], params: EvalParams) -> int:
         if spec.is_blocked and not params.allow_blocked:
             log.info("live_skip_blocked", scenario_id=spec.scenario_id, reason=spec.block_reason)
             continue
-        for repeat in range(params.repeats):
+        for repeat in range(_repeats(spec, params)):
             target = fixture_dir_for(spec, params, repeat)
             if has_signals(target) and not params.allow_overwrite:
                 log.info("live_fixture_exists", scenario_id=spec.scenario_id, repeat=repeat)
@@ -417,19 +552,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     configure_logging()
     params = load_eval_params()
-    # CLI flags override the env-derived params.
+    # CLI flags override the env-derived params. Ablations run only with `--ablation`.
     if args.allow_blocked:
-        from dataclasses import replace
-
         params = replace(params, allow_blocked=True)
     if args.allow_overwrite:
-        from dataclasses import replace
-
         params = replace(params, allow_overwrite=True)
-    if args.ablation:
-        params = replace(params, run_ablations=True) if hasattr(params, "run_ablations") else params
 
-    sets = eval_set_or_all(args.set)
+    # The soak set is never mixed with dev/test: `--soak` replaces `--set`.
+    sets = ("soak",) if args.soak else eval_set_or_all(args.set)
 
     all_rows: list[ResultRow] = []
     for scenario_set in sets:
@@ -461,6 +591,13 @@ def main(argv: list[str] | None = None) -> int:
                 return code
             continue
 
+        if args.soak:
+            if args.dry_run:
+                for spec in specs:
+                    print(f"  {spec.scenario_id}  [soak]  {spec.duration_s:g} s fault-free")
+                continue
+            return _run_soak(runnable_specs, params)
+
         if blocked_count and not params.allow_blocked:
             log.error(
                 "blocked_scenarios_present",
@@ -478,13 +615,17 @@ def main(argv: list[str] | None = None) -> int:
             if spec.is_blocked and not params.allow_blocked:
                 continue
             for repeat in range(params.repeats):
-                rows = _run_one(
-                    spec=spec,
-                    params=params,
-                    repeat=repeat,
-                    run_baselines=params.run_baselines and not args.no_baselines,
-                    run_ablations=args.ablation,
-                )
+                try:
+                    rows = _run_one(
+                        spec=spec,
+                        params=params,
+                        repeat=repeat,
+                        run_baselines=params.run_baselines and not args.no_baselines,
+                        run_ablations=args.ablation,
+                    )
+                except D1InvariantError as e:
+                    log.error("d1_invariant_violated", error=str(e))
+                    return 7
                 all_rows.extend(rows)
 
     if args.dry_run or args.live:
@@ -506,7 +647,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["INFRA_METHOD", "SOAK_METHOD", "build_parser", "main", "parse_args"]
+__all__ = ["INFRA_METHOD", "SOAK_METHOD", "D1InvariantError", "build_parser", "main", "parse_args"]
 
 
 if __name__ == "__main__":

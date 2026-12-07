@@ -1,3 +1,7 @@
+# The single scored evaluation run is kept byte-for-byte as the runner wrote it (its CSVs
+# use \r\n, as Python's csv module does): no hook may rewrite the paper's number source.
+exclude: ^evaluation/results/final/
+
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.1

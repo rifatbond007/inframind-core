@@ -4,23 +4,15 @@
       "service": "recommendationservice",
       "kind": "deployment_rollout",
       "resource": "deploy/recommendationservice",
-      "occurred_at": "2026-11-26T20:31:54.219067Z",
+      "occurred_at": "2026-12-06T11:51:19.219131Z",
       "revision": "6",
       "prev_revision": "5"
-    },
-    {
-      "service": "inframind-watcher-probe",
-      "kind": "configmap_change",
-      "resource": "cm/inframind-watcher-probe-zv5p6rxr",
-      "occurred_at": "2026-11-26T20:35:14.755236Z",
-      "revision": "11109",
-      "prev_revision": "11106"
     },
     {
       "service": "recommendationservice",
       "kind": "deployment_rollout",
       "resource": "deploy/recommendationservice",
-      "occurred_at": "2026-11-26T20:37:06.835815Z",
+      "occurred_at": "2026-12-06T11:56:31.804693Z",
       "revision": "7",
       "prev_revision": "6"
     },
@@ -28,7 +20,7 @@
       "service": "recommendationservice",
       "kind": "deployment_rollout",
       "resource": "deploy/recommendationservice",
-      "occurred_at": "2026-11-26T20:48:52.749239Z",
+      "occurred_at": "2026-12-06T12:08:17.098189Z",
       "revision": "8",
       "prev_revision": "7"
     },
@@ -36,23 +28,15 @@
       "service": "recommendationservice",
       "kind": "deployment_rollout",
       "resource": "deploy/recommendationservice",
-      "occurred_at": "2026-11-26T20:54:05.714308Z",
+      "occurred_at": "2026-12-06T12:13:29.786472Z",
       "revision": "9",
       "prev_revision": "8"
-    },
-    {
-      "service": "inframind-watcher-probe",
-      "kind": "configmap_change",
-      "resource": "cm/inframind-watcher-probe-q3p8bdpk",
-      "occurred_at": "2026-11-26T20:55:11.073918Z",
-      "revision": "13518",
-      "prev_revision": "13515"
     },
     {
       "service": "recommendationservice",
       "kind": "deployment_rollout",
       "resource": "deploy/recommendationservice",
-      "occurred_at": "2026-11-26T21:05:51.231563Z",
+      "occurred_at": "2026-12-06T12:25:15.122238Z",
       "revision": "10",
       "prev_revision": "9"
     },
@@ -60,7 +44,7 @@
       "service": "recommendationservice",
       "kind": "deployment_rollout",
       "resource": "deploy/recommendationservice",
-      "occurred_at": "2026-11-26T21:11:07.582106Z",
+      "occurred_at": "2026-12-06T12:30:27.723929Z",
       "revision": "11",
       "prev_revision": "10"
     }
