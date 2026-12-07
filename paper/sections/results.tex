@@ -91,6 +91,8 @@ split is $0.926$ rather than $1.000$. Every other scenario is $4/4$ or $5/5$, an
 Top-3 is $1.000$ across the whole split, so even in the failure case the true root
 cause is never pushed out of the top three.
 
+\input{tables/per-scenario}
+
 \subsection{Development split and fault-free soak}
 \label{sec:results-dev}
 
@@ -117,6 +119,8 @@ Figure~\ref{fig:grafana-incidents} illustrates the Incidents dashboard during a
 separate \emph{demonstration} fault (a 180\,s pod-failure on
 productcatalogservice) and is shown only to convey the operator view; no number in
 this section comes from it.
+
+\input{tables/dev-and-soak}
 
 \begin{figure}[t]
   \centering

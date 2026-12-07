@@ -1,7 +1,7 @@
 % Source: evaluation/results/final/summary.json .aggregates (scenario_set="test").
 % Fields: detected_rate, top1, top1_std, top1_ci95, top3, top3_std, mrr, mrr_std, mrr_ci95, median_latency_s.
 % The D7 baseline llm_only is absent: it was not run in this scored pass (no LLM answers recorded; PROVENANCE.md).
-\begin{table}[t]
+\begin{table*}[t]
   \centering
   \caption{Root-cause ranking on the held-out \emph{test} split: InfraMind vs.\ the D7 baselines present. Mean $\pm$ sample std over 5 runs; 95\% cluster-bootstrap CI over 6 scenarios in brackets. $n=27$ scored repeats (6 scenarios $\times$ 5, minus 3 excluded for a dirty baseline: test-03 r3, test-09 r2/r3). Higher is better.}
   \label{tab:main-results}
@@ -26,4 +26,4 @@
   The \texttt{llm\_only} D7 baseline is omitted: it was not run in this scored pass (no LLM answers recorded; PROVENANCE.md).\\
   Latency: baselines rank but have no detection latency, hence ---; the median is InfraMind only (\texttt{median\_latency\_s}).
   \end{flushleft}}
-\end{table}
+\end{table*}

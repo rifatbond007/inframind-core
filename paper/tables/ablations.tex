@@ -1,6 +1,6 @@
 % Source: evaluation/results/final/summary.json .aggregates (scenario_set="test", method_kind in {infra, ablation}).
 % Fields: top1, top1_std, top1_ci95, top3, top3_std, mrr, mrr_std, mrr_ci95. Footnotes from PROVENANCE.md.
-\begin{table}[t]
+\begin{table*}[t]
   \centering
   \caption{Ablations on the \emph{test} split. Mean $\pm$ sample std over 5 runs; 95\% cluster-bootstrap CI over 6 scenarios in brackets. $n=27$ scored repeats.}
   \label{tab:ablations}
@@ -24,4 +24,4 @@
   \textsuperscript{b}Identical to the full system on every repeat: the LLM only summarizes evidence and never changes the ranking (D1).\\
   \textsuperscript{c}Exceeds the full system because test-09 r0/r1 carried test-08's recommendationservice rollouts into their 30-min change window (r0 holds 4, r1 holds 2, r4 none); InfraMind ranked recommendationservice first in exactly r0/r1 and was correct in r4, while without change correlation all three are correct. Not tuned (D6; PROVENANCE.md).
   \end{flushleft}}
-\end{table}
+\end{table*}

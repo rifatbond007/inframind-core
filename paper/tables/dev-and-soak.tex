@@ -3,7 +3,7 @@
 % Soak panel: evaluation/results/final/soak.json .aggregate
 %   fields: hours, false_alarms, false_alarms_per_hour, alertmanager_alerts, alertmanager_alerts_per_hour
 %   (service from .runs[0].false_alarms_by_service).
-\begin{table}[t]
+\begin{table*}[t]
   \centering
   \caption{Development split and fault-free soak. Dev: mean $\pm$ sample std over 5 runs; 95\% CI over 7 scenarios in brackets; $n=28$ scored repeats (dev-09 has 2 clean repeats). Soak: the 45-min ($0.75$\,h) fault-free window soak-01-fault-free r0.}
   \label{tab:dev-and-soak}
@@ -36,4 +36,4 @@
   \begin{flushleft}
   The single soak false alarm was on \texttt{frontend}; raw Alertmanager (AM) fired no alert over the same window.
   \end{flushleft}}
-\end{table}
+\end{table*}
