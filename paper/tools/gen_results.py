@@ -1,9 +1,9 @@
-"""Generate the paper's results tables and chart data from the single scored run.
+"""Generate the paper's results tables and charts from the single scored run.
 
 Reads only ``evaluation/results/final/`` (summary.json, the per-method CSVs, soak.json)
-and the scenario YAMLs (for human-readable fault names). Writes LaTeX into
-``paper/tables/`` and ``paper/figures/``. No number is typed by hand: re-run this
-script and every table is reproduced byte-for-byte.
+and the scenario YAMLs (for readable fault names). Writes LaTeX into ``paper/tables/``
+and ``paper/figures/``. No number is typed by hand: re-run this script and every table
+and chart is reproduced exactly.
 
 Usage (from the repository root)::
 
@@ -30,18 +30,20 @@ HEADER = (
     "% Do not edit by hand: change the generator and re-run it.\n"
 )
 
+#: (result key, table label, chart label, colour name defined in figures/palette.tex)
 BASELINES = [
-    ("raw_alertmanager", "Raw Alertmanager"),
-    ("random_service", "Random service"),
-    ("highest_error_service", "Highest-error service"),
-    ("pagerank", "PageRank (MicroRCA-style)"),
-    ("deepest_error_span", "Deepest erroring span"),
+    ("raw_alertmanager", "Raw Alertmanager", "Alertmanager", "cAlert"),
+    ("random_service", "Random ranking", "Random", "cRandom"),
+    ("highest_error_service", "Highest error rate", "Error rate", "cError"),
+    ("pagerank", "PageRank (as in MicroRCA)", "PageRank", "cPagerank"),
+    ("deepest_error_span", "Deepest erroring span", "Deepest span", "cSpan"),
 ]
+INFRA = ("infra", "InfraMind", "InfraMind", "cInfra")
 ABLATIONS = [
-    ("no-llm", "without LLM summariser"),
-    ("no-correlation", "without incident correlation"),
-    ("no-change-correlation", "without change correlation"),
-    ("no-rca", "without dependency-graph walk"),
+    ("no-llm", "Without the LLM summariser", "No LLM", "cAblNeutral"),
+    ("no-correlation", "Without incident correlation", "No correlation", "cAblNeutral"),
+    ("no-change-correlation", "Without change correlation", "No change corr.", "cAblUp"),
+    ("no-rca", "Without the graph walk", "No graph walk", "cAblDown"),
 ]
 FAULT_NAMES = {
     "pod_kill": "Pod kill",
@@ -49,6 +51,28 @@ FAULT_NAMES = {
     "container_kill": "Container kill",
     "config_change": "Misconfiguration",
 }
+NA = "n/a"
+
+PALETTE = r"""% Colour palette shared by every chart and diagram (colour-blind friendly).
+\definecolor{cInfra}{HTML}{1F5FAD}
+\definecolor{cAlert}{HTML}{9AA5B1}
+\definecolor{cRandom}{HTML}{F2B134}
+\definecolor{cError}{HTML}{ED6A5A}
+\definecolor{cPagerank}{HTML}{6BBF59}
+\definecolor{cSpan}{HTML}{2BA39B}
+\definecolor{cAblNeutral}{HTML}{7FA7D9}
+\definecolor{cAblUp}{HTML}{F2B134}
+\definecolor{cAblDown}{HTML}{ED6A5A}
+% Pipeline stages and protocol timeline.
+\definecolor{cStage1}{HTML}{3A7BD5}
+\definecolor{cStage2}{HTML}{8E5BD6}
+\definecolor{cStage3}{HTML}{E0663F}
+\definecolor{cStage4}{HTML}{2BA39B}
+\definecolor{cStage5}{HTML}{4F6D8A}
+\definecolor{cBase}{HTML}{3A7BD5}
+\definecolor{cFault}{HTML}{E0663F}
+\definecolor{cRecov}{HTML}{6BBF59}
+"""
 
 
 def _aggregates() -> dict[tuple[str, str], dict]:
@@ -70,7 +94,7 @@ def _scenario_specs() -> dict[str, dict]:
 
 
 def _f(value: float | None, digits: int = 3) -> str:
-    return "---" if value is None else f"{value:.{digits}f}"
+    return NA if value is None else f"{value:.{digits}f}"
 
 
 def _pm(agg: dict, metric: str) -> str:
@@ -82,53 +106,60 @@ def _pm(agg: dict, metric: str) -> str:
 
 def _ci(agg: dict, metric: str) -> str:
     ci = agg.get(f"{metric}_ci95")
-    return "---" if not ci else f"[{ci[0]:.2f}, {ci[1]:.2f}]"
+    return NA if not ci else f"[{ci[0]:.2f}, {ci[1]:.2f}]"
 
 
-def _bold(text: str, on: bool) -> str:
-    return f"\\textbf{{{text}}}" if on else text
+def _b(text: str) -> str:
+    return f"\\textbf{{{text}}}"
 
 
 def _service(name: str) -> str:
     return f"\\texttt{{{name}}}"
 
 
+def _note(text: str) -> list[str]:
+    return [
+        "  \\par\\vspace{3pt}",
+        f"  {{\\footnotesize\\raggedright {text}\\par}}",
+    ]
+
+
 def main_results(agg: dict) -> str:
     """Test split: InfraMind against every baseline that was run."""
+    infra = agg["test", "infra"]
     lines = [
         HEADER,
         "% Source: summary.json .aggregates (scenario_set = test).",
         "\\begin{table*}[t]",
         "  \\centering",
-        "  \\caption{Root-cause localisation on the held-out test split "
-        f"({agg['test', 'infra']['scenarios']} fault scenarios, "
-        f"{agg['test', 'infra']['count']} scored injections). Values are means $\\pm$ "
-        "sample standard deviation over the five repeated runs; brackets give the 95\\% "
-        "cluster-bootstrap confidence interval over scenarios. For InfraMind and Raw "
-        "Alertmanager the first column is the fault-detection rate; the four ranking baselines "
-        "are run on the same incident evidence as InfraMind, so for them it is the fraction "
-        "of injections for which they produce any ranking. Best value per column in bold.}",
+        "  \\caption{Root cause localisation on the test set}",
         "  \\label{tab:main-results}",
         "  \\small",
         "  \\begin{tabular}{lccccc}",
         "    \\toprule",
-        "    Method & Detection rate & Top-1 accuracy & 95\\% CI (Top-1) & Top-3 accuracy & MRR \\\\",
+        "    Method & Detection rate & AC@1 & 95\\% CI of AC@1 & AC@3 & MRR \\\\",
         "    \\midrule",
     ]
-    for key, label in BASELINES:
+    for key, label, _, _ in BASELINES:
         a = agg["test", key]
         lines.append(
             f"    {label} & {_f(a['detected_rate'])} & {_pm(a, 'top1')} & {_ci(a, 'top1')} "
             f"& {_pm(a, 'top3')} & {_pm(a, 'mrr')} \\\\"
         )
-    a = agg["test", "infra"]
     lines += [
         "    \\midrule",
-        f"    \\textbf{{InfraMind}} & {_bold(_f(a['detected_rate']), True)} & "
-        f"{_bold(_pm(a, 'top1'), True)} & {_ci(a, 'top1')} & {_bold(_pm(a, 'top3'), True)} "
-        f"& {_bold(_pm(a, 'mrr'), True)} \\\\",
+        f"    {_b('InfraMind')} & {_b(_f(infra['detected_rate']))} & {_b(_pm(infra, 'top1'))} "
+        f"& {_ci(infra, 'top1')} & {_b(_pm(infra, 'top3'))} & {_b(_pm(infra, 'mrr'))} \\\\",
         "    \\bottomrule",
         "  \\end{tabular}",
+        *_note(
+            f"{infra['scenarios']} scenarios, {infra['count']} scored injections. Values are "
+            "the mean $\\pm$ the standard deviation over five repeated runs; the interval is "
+            "a 95\\% cluster bootstrap over scenarios. For InfraMind and Raw Alertmanager the "
+            "first column is the share of faults detected. The four ranking baselines work on "
+            "the same incident evidence as InfraMind, so for them it is the share of "
+            "injections for which they return any ranking at all."
+        ),
         "\\end{table*}",
         "",
     ]
@@ -141,35 +172,39 @@ def ablations(agg: dict) -> str:
     lines = [
         HEADER,
         "% Source: summary.json .aggregates (scenario_set = test, infra and ablations).",
-        "% Delta = variant Top-1 minus full-system Top-1 (difference of two table values).",
+        "% Change = variant AC@1 minus full system AC@1 (difference of two table values).",
         "\\begin{table}[t]",
         "  \\centering",
-        "  \\caption{Ablation study on the test split. Each variant removes one component "
-        "from the full system; $\\Delta$ is the change in Top-1 accuracy.}",
+        "  \\caption{Ablation study on the test set}",
         "  \\label{tab:ablations}",
         "  \\small",
         "  \\setlength{\\tabcolsep}{4pt}",
         "  \\begin{tabular}{lccc}",
         "    \\toprule",
-        "    Variant & Top-1 & $\\Delta$ Top-1 & MRR \\\\",
+        "    Variant & AC@1 & Change & MRR \\\\",
         "    \\midrule",
-        f"    Full system & {_f(full['top1'])} & --- & {_f(full['mrr'])} \\\\",
+        f"    Full system & {_f(full['top1'])} & {NA} & {_f(full['mrr'])} \\\\",
     ]
-    for key, label in ABLATIONS:
+    for key, label, _, _ in ABLATIONS:
         a = agg["test", key]
         delta = a["top1"] - full["top1"]
-        sign = "+" if delta > 0 else ("$-$" if delta < 0 else "")
+        sign = "+" if delta > 0 else "$-$"
         dtext = "0.000" if abs(delta) < 5e-4 else f"{sign}{abs(delta):.3f}"
-        lines.append(f"    \\quad {label} & {_f(a['top1'])} & {dtext} & {_f(a['mrr'])} \\\\")
-    lines += ["    \\bottomrule", "  \\end{tabular}", "\\end{table}", ""]
+        lines.append(f"    {label} & {_f(a['top1'])} & {dtext} & {_f(a['mrr'])} \\\\")
+    lines += [
+        "    \\bottomrule",
+        "  \\end{tabular}",
+        *_note("Each variant removes one component. Change is the difference in AC@1."),
+        "\\end{table}",
+        "",
+    ]
     return "\n".join(lines)
 
 
 def per_scenario(specs: dict) -> str:
     """Test split: InfraMind per fault scenario."""
-    rows = _rows("test", "infra")
     by: dict[str, list[dict[str, str]]] = {}
-    for r in rows:
+    for r in _rows("test", "infra"):
         by.setdefault(r["scenario_id"], []).append(r)
     order = sorted(by, key=lambda s: specs[s].get("seed", 0))
     lines = [
@@ -178,20 +213,17 @@ def per_scenario(specs: dict) -> str:
         "%   predicted_root_cause) and the scenario YAMLs (fault_type, expected_root_cause).",
         "\\begin{table*}[t]",
         "  \\centering",
-        "  \\caption{InfraMind on each test scenario. Hits are counted over the scored "
-        "injections (an injection is excluded when the cluster was not quiescent "
-        "before the fault). Latency is the median time from fault onset to incident.}",
+        "  \\caption{InfraMind on each test scenario}",
         "  \\label{tab:per-scenario}",
         "  \\small",
         "  \\begin{tabular}{llcccl}",
         "    \\toprule",
-        "    Fault & Faulty service & Top-1 & Top-3 & Latency (s) & Ranked first when wrong \\\\",
+        "    Fault & Faulty service & AC@1 & AC@3 & Latency (s) & Ranked first when wrong \\\\",
         "    \\midrule",
     ]
     tot1 = tot3 = n = 0
     for sid in order:
-        rs = by[sid]
-        spec = specs[sid]
+        rs, spec = by[sid], specs[sid]
         h1 = sum(r["top1_correct"] == "True" for r in rs)
         h3 = sum(r["top3_correct"] == "True" for r in rs)
         lat = [float(r["detection_latency_s"]) for r in rs if r["detection_latency_s"]]
@@ -201,13 +233,18 @@ def per_scenario(specs: dict) -> str:
             f"    {FAULT_NAMES.get(spec['fault_type'], spec['fault_type'])} & "
             f"{_service(spec['expected_root_cause'])} & {h1}/{len(rs)} & {h3}/{len(rs)} & "
             f"{statistics.median(lat):.1f} & "
-            f"{', '.join(_service(w) for w in wrong) if wrong else '---'} \\\\"
+            f"{', '.join(_service(w) for w in wrong) if wrong else 'none'} \\\\"
         )
     lines += [
         "    \\midrule",
         f"    \\multicolumn{{2}}{{l}}{{Total}} & {tot1}/{n} & {tot3}/{n} & & \\\\",
         "    \\bottomrule",
         "  \\end{tabular}",
+        *_note(
+            "Hits are counted over the scored injections; an injection is left out when the "
+            "cluster was not quiet before the fault. Latency is the median time from the start "
+            "of the fault to the opening of the incident."
+        ),
         "\\end{table*}",
         "",
     ]
@@ -215,7 +252,7 @@ def per_scenario(specs: dict) -> str:
 
 
 def dev_and_soak(agg: dict) -> str:
-    """Development split comparison and the fault-free soak window."""
+    """Development split comparison and the soak window without faults."""
     soak = json.loads((RESULTS / "soak.json").read_text())["aggregate"]
     dev = agg["dev", "infra"]
     lines = [
@@ -223,36 +260,38 @@ def dev_and_soak(agg: dict) -> str:
         "% Source: summary.json .aggregates (scenario_set = dev); soak.json .aggregate.",
         "\\begin{table}[t]",
         "  \\centering",
-        "  \\caption{Development split "
-        f"({dev['scenarios']} scenarios, {dev['count']} scored injections) "
-        "and the fault-free soak window. Detection is defined as in Table~\\ref{tab:main-results}.}",
+        "  \\caption{Development set and false alarms}",
         "  \\label{tab:dev-and-soak}",
         "  \\small",
         "  \\setlength{\\tabcolsep}{3pt}",
         "  \\begin{tabular}{lccc}",
         "    \\toprule",
-        "    \\multicolumn{4}{l}{\\emph{(a) Development split}} \\\\",
-        "    Method & Detection & Top-1 & MRR \\\\",
+        "    \\multicolumn{4}{l}{\\emph{(a) Development set}} \\\\",
+        "    Method & Detection & AC@1 & MRR \\\\",
         "    \\midrule",
     ]
-    for key, label in [*BASELINES, ("no-rca", "InfraMind w/o graph walk")]:
+    for key, label, _, _ in [*BASELINES, ("no-rca", "InfraMind, no graph walk", "", "")]:
         a = agg["dev", key]
         lines.append(
             f"    {label} & {_f(a['detected_rate'])} & {_f(a['top1'])} & {_f(a['mrr'])} \\\\"
         )
     lines += [
-        f"    \\textbf{{InfraMind}} & \\textbf{{{_f(dev['detected_rate'])}}} & "
-        f"\\textbf{{{_f(dev['top1'])}}} & \\textbf{{{_f(dev['mrr'])}}} \\\\",
+        f"    {_b('InfraMind')} & {_b(_f(dev['detected_rate']))} & {_b(_f(dev['top1']))} & "
+        f"{_b(_f(dev['mrr']))} \\\\",
         "    \\midrule",
-        "    \\multicolumn{4}{l}{\\emph{(b) Fault-free soak window}} \\\\",
-        "    Source & Window (h) & Alarms & Per hour \\\\",
+        "    \\multicolumn{4}{l}{\\emph{(b) Normal operation, no fault injected}} \\\\",
+        "    Source & Hours & Alarms & Per hour \\\\",
         "    \\midrule",
         f"    InfraMind (false alarms) & {soak['hours']:.2f} & {soak['false_alarms']} & "
         f"{soak['false_alarms_per_hour']:.2f} \\\\",
-        f"    Raw Alertmanager (alerts) & {soak['hours']:.2f} & {soak['alertmanager_alerts']} & "
-        f"{soak['alertmanager_alerts_per_hour']:.2f} \\\\",
+        f"    Raw Alertmanager (alerts) & {soak['hours']:.2f} & "
+        f"{soak['alertmanager_alerts']} & {soak['alertmanager_alerts_per_hour']:.2f} \\\\",
         "    \\bottomrule",
         "  \\end{tabular}",
+        *_note(
+            f"(a) {dev['scenarios']} scenarios, {dev['count']} scored injections; detection "
+            "as in Table~\\ref{tab:main-results}. (b) One recorded window under normal load."
+        ),
         "\\end{table}",
         "",
     ]
@@ -260,44 +299,69 @@ def dev_and_soak(agg: dict) -> str:
 
 
 def top1_chart(agg: dict) -> str:
-    """pgfplots bar chart: test Top-1 per method with the 95% bootstrap interval."""
-    methods = [*BASELINES, ("infra", "InfraMind")]
-    short = {
-        "raw_alertmanager": "Alertmanager",
-        "random_service": "Random",
-        "highest_error_service": "Highest-error",
-        "pagerank": "PageRank",
-        "deepest_error_span": "Deepest span",
-        "infra": "InfraMind",
-    }
-    coords = []
-    for key, _ in methods:
+    """Coloured bar chart: test AC@1 per method with the 95% bootstrap interval."""
+    methods = [*BASELINES, INFRA]
+    labels = ",".join(chart for _, _, chart, _ in methods)
+    plots = []
+    for key, _, chart, colour in methods:
         a = agg["test", key]
         lo, hi = a["top1_ci95"]
-        coords.append(
-            f"      ({short[key]},{a['top1']:.3f}) +- (0,{hi - a['top1']:.3f}) "
-            f"-= (0,{a['top1'] - lo:.3f})"
-        )
-    labels = ",".join(short[k] for k, _ in methods)
+        plots += [
+            f"    \\addplot+[bar shift=0pt, fill={colour}, draw={colour}!70!black,",
+            "      error bars/.cd, y dir=both, y explicit, error bar style={black!70}]",
+            f"      coordinates {{({chart},{a['top1']:.3f}) += (0,{hi - a['top1']:.3f}) "
+            f"-= (0,{a['top1'] - lo:.3f})}};",
+        ]
     return "\n".join(
         [
             HEADER,
             "% Source: summary.json .aggregates (scenario_set = test): top1 and top1_ci95.",
             "\\begin{tikzpicture}",
             "  \\begin{axis}[",
-            "    width=\\columnwidth, height=5.2cm, ybar, bar width=14pt,",
-            "    ymin=0, ymax=1.18, ytick={0,0.25,0.5,0.75,1}, ylabel={Top-1 accuracy},",
-            f"    symbolic x coords={{{labels}}}, xtick=data,",
+            "    width=0.95\\columnwidth, height=5.4cm, ybar, bar width=15pt,",
+            "    ymin=0, ymax=1.2, ytick={0,0.25,0.5,0.75,1}, ylabel={AC@1},",
+            f"    symbolic x coords={{{labels}}}, xtick={{{labels}}},",
             "    x tick label style={rotate=30, anchor=east, font=\\footnotesize},",
-            "    ymajorgrids, grid style={gray!25}, enlarge x limits=0.12,",
-            "    nodes near coords, nodes near coords style={font=\\scriptsize, text=black, yshift=7pt},",
+            "    ymajorgrids, grid style={gray!20}, axis line style={gray!60},",
+            "    enlarge x limits=0.12, tick align=outside,",
+            "    nodes near coords, nodes near coords style={font=\\scriptsize, text=black,"
+            " anchor=south west, xshift=-1pt, yshift=1pt, fill=white, inner sep=1pt},",
             "    every node near coord/.append style={/pgf/number format/fixed,"
-            " /pgf/number format/precision=3}]",
-            "    \\addplot+[fill=gray!55, draw=black!70,",
-            "      error bars/.cd, y dir=both, y explicit, error bar style={black}]",
-            "      coordinates {",
-            *coords,
-            "      };",
+            " /pgf/number format/precision=3, /pgf/number format/fixed zerofill}]",
+            *plots,
+            "  \\end{axis}",
+            "\\end{tikzpicture}",
+            "",
+        ]
+    )
+
+
+def ablation_chart(agg: dict) -> str:
+    """Coloured horizontal bars: AC@1 of the full system and each ablation (test)."""
+    rows = [*reversed(ABLATIONS), ("infra", "Full system", "Full system", "cInfra")]
+    labels = ",".join(chart for _, _, chart, _ in rows)
+    plots = []
+    for key, _, chart, colour in rows:
+        plots.append(
+            f"    \\addplot+[bar shift=0pt, fill={colour}, draw={colour}!70!black]"
+            f" coordinates {{({agg['test', key]['top1']:.3f},{chart})}};"
+        )
+    return "\n".join(
+        [
+            HEADER,
+            "% Source: summary.json .aggregates (scenario_set = test): top1 of infra and ablations.",
+            "\\begin{tikzpicture}",
+            "  \\begin{axis}[",
+            "    width=0.9\\columnwidth, height=4.6cm, xbar, bar width=10pt,",
+            "    xmin=0, xmax=1.15, xtick={0,0.25,0.5,0.75,1}, xlabel={AC@1},",
+            f"    symbolic y coords={{{labels}}}, ytick={{{labels}}},",
+            "    y tick label style={font=\\footnotesize},",
+            "    xmajorgrids, grid style={gray!20}, axis line style={gray!60},",
+            "    enlarge y limits=0.15,",
+            "    nodes near coords, nodes near coords style={font=\\scriptsize, text=black},",
+            "    every node near coord/.append style={/pgf/number format/fixed,"
+            " /pgf/number format/precision=3, /pgf/number format/fixed zerofill}]",
+            *plots,
             "  \\end{axis}",
             "\\end{tikzpicture}",
             "",
@@ -313,7 +377,9 @@ def main() -> None:
         TABLES / "ablations.tex": ablations(agg),
         TABLES / "per-scenario.tex": per_scenario(specs),
         TABLES / "dev-and-soak.tex": dev_and_soak(agg),
+        FIGURES / "palette.tex": PALETTE,
         FIGURES / "top1-by-method.tex": top1_chart(agg),
+        FIGURES / "ablation-chart.tex": ablation_chart(agg),
     }
     for path, text in outputs.items():
         path.write_text(text)

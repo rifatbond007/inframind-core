@@ -4,20 +4,22 @@
 % Source: summary.json .aggregates (scenario_set = test).
 \begin{table*}[t]
   \centering
-  \caption{Root-cause localisation on the held-out test split (6 fault scenarios, 27 scored injections). Values are means $\pm$ sample standard deviation over the five repeated runs; brackets give the 95\% cluster-bootstrap confidence interval over scenarios. For InfraMind and Raw Alertmanager the first column is the fault-detection rate; the four ranking baselines are run on the same incident evidence as InfraMind, so for them it is the fraction of injections for which they produce any ranking. Best value per column in bold.}
+  \caption{Root cause localisation on the test set}
   \label{tab:main-results}
   \small
   \begin{tabular}{lccccc}
     \toprule
-    Method & Detection rate & Top-1 accuracy & 95\% CI (Top-1) & Top-3 accuracy & MRR \\
+    Method & Detection rate & AC@1 & 95\% CI of AC@1 & AC@3 & MRR \\
     \midrule
     Raw Alertmanager & 0.000 & 0.000 $\pm$ 0.000 & [0.00, 0.00] & 0.000 $\pm$ 0.000 & 0.000 $\pm$ 0.000 \\
-    Random service & 1.000 & 0.111 $\pm$ 0.162 & [0.04, 0.18] & 0.259 $\pm$ 0.250 & 0.282 $\pm$ 0.156 \\
-    Highest-error service & 0.778 & 0.000 $\pm$ 0.000 & [0.00, 0.00] & 0.370 $\pm$ 0.073 & 0.185 $\pm$ 0.037 \\
-    PageRank (MicroRCA-style) & 1.000 & 0.222 $\pm$ 0.070 & [0.00, 0.54] & 0.704 $\pm$ 0.062 & 0.531 $\pm$ 0.038 \\
+    Random ranking & 1.000 & 0.111 $\pm$ 0.162 & [0.04, 0.18] & 0.259 $\pm$ 0.250 & 0.282 $\pm$ 0.156 \\
+    Highest error rate & 0.778 & 0.000 $\pm$ 0.000 & [0.00, 0.00] & 0.370 $\pm$ 0.073 & 0.185 $\pm$ 0.037 \\
+    PageRank (as in MicroRCA) & 1.000 & 0.222 $\pm$ 0.070 & [0.00, 0.54] & 0.704 $\pm$ 0.062 & 0.531 $\pm$ 0.038 \\
     Deepest erroring span & 0.704 & 0.519 $\pm$ 0.179 & [0.18, 0.88] & 0.704 $\pm$ 0.146 & 0.605 $\pm$ 0.156 \\
     \midrule
     \textbf{InfraMind} & \textbf{1.000} & \textbf{0.926 $\pm$ 0.091} & [0.74, 1.00] & \textbf{1.000 $\pm$ 0.000} & \textbf{0.963 $\pm$ 0.046} \\
     \bottomrule
   \end{tabular}
+  \par\vspace{3pt}
+  {\footnotesize\raggedright 6 scenarios, 27 scored injections. Values are the mean $\pm$ the standard deviation over five repeated runs; the interval is a 95\% cluster bootstrap over scenarios. For InfraMind and Raw Alertmanager the first column is the share of faults detected. The four ranking baselines work on the same incident evidence as InfraMind, so for them it is the share of injections for which they return any ranking at all.\par}
 \end{table*}

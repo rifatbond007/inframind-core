@@ -4,130 +4,133 @@
 \section{Results}
 \label{sec:results}
 
-We first compare InfraMind with the baselines on the held-out test set
-(Section~\ref{sec:results-main}), then isolate the contribution of each component
-(Section~\ref{sec:results-ablation}), examine individual scenarios including the only
-failure case (Section~\ref{sec:results-perscenario}), and finally report the
-development set and the fault-free soak run (Section~\ref{sec:results-dev}). All test
-numbers come from a single scoring pass performed after the system was frozen.
+This section answers four questions. How well does InfraMind find the faulty service
+compared with the baselines (Section~\ref{sec:results-main})? Which of its parts make
+the difference (Section~\ref{sec:results-ablation})? Where does it go wrong
+(Section~\ref{sec:results-perscenario})? And how often does it raise an alarm when
+nothing is broken (Section~\ref{sec:results-dev})? All test numbers come from one
+scoring pass, run after the system was frozen.
 
-\subsection{Root-cause localisation on the test set}
+\subsection{Finding the faulty service}
 \label{sec:results-main}
 
-Table~\ref{tab:main-results} and Fig.~\ref{fig:top1} summarise the test set. InfraMind
-detected every injected fault and ranked the faulty service first in 0.926 of the
-scored injections ($\pm$0.091 across runs), with the faulty service always among its
-top three candidates (Top-3 accuracy 1.000) and a mean reciprocal rank of 0.963. The
-median detection latency was 15.0\,s.
+Table~\ref{tab:main-results} and Fig.~\ref{fig:top1} give the test results. InfraMind
+detected every fault and ranked the faulty service first in 0.926 of the scored
+injections ($\pm$0.091 across runs). The faulty service was always among its first
+three candidates (AC@3 of 1.000), its mean reciprocal rank was 0.963, and the median
+time to open an incident was 15.0\,s.
 
-The strongest baseline, deepest erroring span, reached a Top-1 accuracy of 0.519 and
-produced a ranking for only 0.704 of the injections, largely because it depends on
-error spans in traces and four of the ten services emit no traces. PageRank, which also exploits the
-call graph, placed the faulty service in its top three as often as the deepest-span
-heuristic (0.704) but ranked it first in only 0.222 of the injections. The two
-metric-only heuristics performed close to or below chance: random ranking reached
-0.111, and ranking by error rate never placed the faulty service first: whenever it
-produced a ranking it blamed a caller of the faulty service, almost always the
-\texttt{frontend} entry point, where the errors become visible. Most notably, the stock Alertmanager configuration fired no alert for
-any of the injected faults within the detection window, so an operator relying on it
-alone would not have been notified at all.
+The best baseline, deepest erroring span, ranked the right service first in 0.519 of
+the injections and returned a ranking in only 0.704 of them. It needs failing spans in
+the traces, and four of the ten services produce no traces at all. PageRank, which also
+uses the call graph, had the right service in its first three as often (0.704) but put
+it first in only 0.222 of the injections. The simple metric based methods did no
+better than chance: random ranking reached 0.111, and ranking by error rate never put
+the faulty service first. Whenever it gave an answer, it blamed a service that calls
+the faulty one, almost always \texttt{frontend}, where users first see the errors. Most
+striking of all, the standard Alertmanager rules did not fire a single alert for any of
+the injected faults, so an operator relying on them alone would never have been told.
 
-With only six test scenarios, the bootstrap confidence intervals are wide
-(InfraMind Top-1 [0.74, 1.00]; deepest erroring span [0.18, 0.88]). The interval of
-InfraMind lies entirely above that of random ranking, PageRank and the error-rate
-heuristic, but it overlaps that of the deepest-span heuristic; we therefore report a
-consistent ordering of the methods rather than a claim of statistical significance
-against the strongest baseline.
+With only six test scenarios, the confidence intervals are wide (InfraMind
+[0.74, 1.00], deepest erroring span [0.18, 0.88]). InfraMind's interval lies fully above
+those of random ranking, PageRank and the error rate method, but it overlaps with that
+of the deepest span method. We therefore read the results as a clear and consistent
+ordering of the methods, not as a statistically significant win over the strongest
+baseline.
 
 \input{tables/main-results}
 
-\begin{figure}[t]
+\begin{figure}[!t]
   \centering
   \input{figures/top1-by-method}
-  \caption{Top-1 accuracy on the test set. Error bars show the 95\% cluster-bootstrap
-  confidence interval over scenarios.}
+  \caption{How often each method ranks the faulty service first (AC@1) on the test set.
+  Error bars show the 95\% confidence interval.}
   \label{fig:top1}
 \end{figure}
 
-\subsection{Ablation study}
+\subsection{Which parts matter}
 \label{sec:results-ablation}
 
-Table~\ref{tab:ablations} removes one component at a time. Removing the dependency-graph
-walk causes the largest loss: Top-1 accuracy falls from 0.926 to 0.741 and MRR from
-0.963 to 0.833. Without the graph, the ranker can no longer separate the faulty service
-from the callers that merely exhibit its symptoms, which confirms that graph-guided
-traversal is the core of the method.
+Table~\ref{tab:ablations} and Fig.~\ref{fig:ablation} remove one part of InfraMind at a
+time. Taking away the graph walk hurts the most: AC@1 falls from 0.926 to 0.741 and MRR
+from 0.963 to 0.833. Without the graph, the ranker can no longer tell the broken service
+apart from the callers that only suffer its symptoms. The graph walk is the heart of
+the method.
 
-Removing the LLM summariser leaves every ranking unchanged. This is by design: the
-language model only turns the evidence bundle into a readable explanation and has no
-influence on which service is blamed, so the diagnosis is fully deterministic and
-auditable. Removing incident correlation also leaves accuracy unchanged; correlation is
-intended to reduce the number of incidents and alerts per fault, and offline replay
-ranks all incidents of a recording jointly, so this benefit is not captured by
-ranking accuracy.
+Taking away the language model changes nothing, and that is intended. The model only
+turns the evidence into a readable summary; it has no say in which service is blamed.
+Taking away incident correlation also leaves the ranking unchanged. Correlation exists
+to cut the number of incidents and alerts per fault, and offline replay ranks all
+incidents of a recording together, so its benefit does not show up in these numbers.
 
-Removing change correlation \emph{increases} Top-1 accuracy to 1.000. Inspection shows
-that this gain comes entirely from the pod-failure scenario on
-\texttt{productcatalogservice}, which was recorded immediately after the
-misconfiguration scenario on \texttt{recommendationservice}. In two of its three scored
-injections, the 30-minute change window still contained the rollouts of the preceding
-scenario, and change correlation pointed InfraMind at \texttt{recommendationservice}.
-In the remaining injection, whose window contained no such rollouts, InfraMind was
-correct. The effect is therefore an artefact of back-to-back recording rather than
-evidence against change correlation, which is what lets InfraMind localise
-configuration faults. We report it unchanged and did not re-tune on the test set.
+Taking away change correlation \emph{raises} AC@1 to 1.000, which needs an explanation.
+The whole gain comes from the pod failure scenario on \texttt{productcatalogservice},
+which was recorded straight after the misconfiguration scenario on
+\texttt{recommendationservice}. In two of its three scored injections, the 30 minute
+window of recent changes still held the rollouts from that earlier scenario, and change
+correlation pointed InfraMind at \texttt{recommendationservice}. In the third injection
+no such rollouts were left, and InfraMind was right. The drop is therefore caused by
+recording one scenario directly after another, not by a flaw in change correlation,
+which is exactly what lets InfraMind catch misconfigurations. We report it as it is and
+did not tune anything on the test set.
 
 \input{tables/ablations}
 
-\subsection{Per-scenario behaviour}
+\begin{figure}[!t]
+  \centering
+  \input{figures/ablation-chart}
+  \caption{AC@1 on the test set with one part of InfraMind removed. Red marks a loss,
+  yellow a gain, blue no change.}
+  \label{fig:ablation}
+\end{figure}
+
+\subsection{Scenario by scenario}
 \label{sec:results-perscenario}
 
-Table~\ref{tab:per-scenario} breaks the test set down by scenario. InfraMind was correct
-in 25 of the 27 scored injections and placed the faulty service in its top three in all
-27. Five of the six scenarios were localised without error, covering a pod kill, a pod
-failure, a container kill and two misconfigurations, including
-\texttt{emailservice} and \texttt{cartservice}, which emit no traces and were
-identified from metrics, logs and the failing calls of their callers. The two errors
-both occur in the scenario affected by the change-window carry-over described above.
-Median detection latency per scenario ranged from 0.4\,s to 26.2\,s; it was shortest
-for \texttt{productcatalogservice}, which lies on the path of most user requests, so
-its failing calls surface almost immediately.
+Table~\ref{tab:per-scenario} shows each test scenario. InfraMind was right in 25 of the
+27 scored injections and had the faulty service in its first three every time. Five of
+the six scenarios were solved without a single mistake: a pod kill, a pod failure, a
+container kill and two misconfigurations. Two of them, \texttt{emailservice} and
+\texttt{cartservice}, produce no traces; InfraMind found them from their metrics, their
+logs and the failing calls of the services that use them. Both mistakes come from the
+scenario affected by the leftover changes described above. The median time to detect
+ranged from 0.4\,s to 26.2\,s. It was shortest for \texttt{productcatalogservice}, which
+sits on the path of most user requests, so its failing calls show up almost at once.
 
 \input{tables/per-scenario}
 
 \subsection{Development set and false alarms}
 \label{sec:results-dev}
 
-Table~\ref{tab:dev-and-soak}(a) reports the development set. The ordering of the
-methods is the same as on the test set: InfraMind reached a Top-1 accuracy of 0.714
-and an MRR of 0.857, ahead of deepest erroring span (0.643) and PageRank (0.286), and
-removing the graph walk again lowered Top-1 accuracy substantially (0.393). Accuracy is
-lower than on the test set mainly because three development scenarios were recorded
-before change events were captured; for these, including a misconfiguration of the
-\texttt{frontend}, InfraMind had no change evidence to draw on.
+Table~\ref{tab:dev-and-soak}(a) gives the development set, where the methods finish in
+the same order as on the test set. InfraMind reached an AC@1 of 0.714 and an MRR of
+0.857, ahead of deepest erroring span (0.643) and PageRank (0.286), and removing the
+graph walk again cost a lot (0.393). Accuracy is lower than on the test set mainly
+because three development scenarios were recorded before InfraMind captured change
+events. For these, including a misconfiguration of \texttt{frontend}, it had no change
+evidence to work with.
 
-To measure false alarms, we recorded a 45-minute window under normal load with no fault
-injected (Table~\ref{tab:dev-and-soak}(b)). InfraMind opened one incident in this
-window, a rate of 1.33 false alarms per hour, raised on \texttt{frontend}.
-Raw Alertmanager fired no alert in the same window, but, as shown
-above, it also fired none during the injected faults.
+To count false alarms, we recorded 45 minutes of normal operation with no fault at all
+(Table~\ref{tab:dev-and-soak}(b)). InfraMind opened one incident, on \texttt{frontend},
+which is 1.33 false alarms per hour. Alertmanager stayed silent in the same window, but,
+as shown above, it also stayed silent during every real fault.
 
 \input{tables/dev-and-soak}
 
-\subsection{Threats to validity}
+\subsection{Limitations}
 \label{sec:results-threats}
 
-\emph{Sample size.} Six test and seven development scenarios with five repetitions
-each yield wide confidence intervals; the results establish a clear ordering of
-methods but not statistically significant margins over every baseline.
-\emph{Fault coverage.} CPU-stress, memory-stress and network faults were prepared but
-have not yet been validated on the testbed's container runtime and are excluded;
-the evaluated faults are pod-, container- and configuration-level.
-\emph{Recording conditions.} Two test scenarios were recorded on a different host
-(a hosted development container) from the others, every scenario's repetitions being
-recorded on a single host, and back-to-back recording contaminated the change window
-of one scenario.
-\emph{Scope of the measurements.} Detection latency is measured in event time and
-excludes the collectors' polling interval; offline replay does not measure the alert
-reduction achieved by correlation; the LLM-only baseline was not run; and the
-false-alarm rate rests on a single 45-minute window.
+\emph{Sample size.} Six test and seven development scenarios, each run five times, give
+wide confidence intervals. The results show a clear order of methods, but not a
+significant margin over every baseline.
+\emph{Fault types.} Faults that stress the CPU, memory or network were prepared but
+have not yet been validated on the testbed, so they are not included. The faults we
+evaluate act on pods, containers and configuration.
+\emph{Recording conditions.} Two test scenarios were recorded on a different machine (a
+hosted development container) from the rest, though all runs of one scenario always
+share a machine. Recording one scenario straight after another left old changes in the
+window of one scenario.
+\emph{What was not measured.} Detection latency leaves out the 30\,s collection
+interval; replay cannot measure how many alerts correlation saves; the baseline that
+asks a language model alone was not run; and the false alarm rate rests on a single
+45 minute window.

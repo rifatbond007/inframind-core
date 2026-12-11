@@ -15,12 +15,29 @@
 \renewcommand{\textfraction}{0.07}
 \renewcommand{\floatpagefraction}{0.8}
 \renewcommand{\dblfloatpagefraction}{0.8}
+\usetikzlibrary{positioning,fit,shadows,arrows.meta}
+\input{figures/palette}
+% Small, plain table captions (IEEE defaults to large small caps).
+\makeatletter
+\long\def\@makecaption#1#2{%
+  \ifx\@captype\@IEEEtablestring
+    \vspace{2pt}\centering{\footnotesize\bfseries #1.\ }{\footnotesize #2}\par\vspace{4pt}%
+  \else
+    \vskip 4pt{\footnotesize #1.\ #2}\par
+  \fi}
+\makeatother
+\renewcommand{\thetable}{\arabic{table}}
+% Section references as II.A, not II-A.
+\renewcommand{\thesubsection}{\thesection.\Alph{subsection}}
+% No words broken across lines.
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\emergencystretch=3em
 \usepackage[hidelinks]{hyperref}
 
 \begin{document}
 
-\title{InfraMind: Evaluation of Multi-Signal Incident Detection
-and Graph-Guided Root Cause Analysis on Kubernetes}
+\title{InfraMind: Finding the Root Cause of Incidents\\in Kubernetes Microservices}
 
 \author{
 \IEEEauthorblockN{Md. Rifat Hossain, Abdullah All Moneem, Rayhan Islam Prome}
@@ -31,25 +48,23 @@ Supervisor: Golam Moktader Nayeem}
 
 \maketitle
 
-\begin{abstract}
-InfraMind ingests metrics, logs, traces and alerts from a Kubernetes microservice
-application, detects incidents with statistical detectors, and localises the faulty
-service by walking the service dependency graph; a language model only summarises the
-resulting evidence. We evaluate it by injecting controlled faults into Online Boutique
-and replaying every recording through InfraMind and five baselines. On a held-out test
-set of six fault scenarios (27 scored injections), InfraMind detected every fault, with
-a median detection latency of 15.0\,s, ranked the faulty service first in 0.926 of the
-injections and among its top three in all of them. The strongest baseline reached a
-Top-1 accuracy of 0.519, and the stock Alertmanager rules raised no alert for any
-injected fault. An ablation study shows that the dependency-graph walk is the main
-source of accuracy, while the language model has no influence on the diagnosis. Over a
-45-minute fault-free window InfraMind raised one false alarm.
-\end{abstract}
+\noindent{\bfseries\itshape Abstract.}\ \bfseries
+When a service in a microservice application fails, the errors spread to every
+service that calls it, and operators are left guessing which one actually broke.
+InfraMind reads the metrics, logs, traces and alerts of a Kubernetes application,
+detects incidents with statistical methods, and finds the faulty service by walking the
+service call graph. A language model then explains the evidence, but never chooses the
+answer. We injected controlled faults into Online Boutique and replayed every recording
+through InfraMind and five baselines. On a test set of six scenarios (27 scored
+injections), InfraMind detected every fault with a median delay of 15.0\,s, ranked the
+faulty service first in 0.926 of the injections and among its first three in all of
+them. The best baseline ranked it first in 0.519, and the standard Alertmanager rules
+raised no alert at all. Removing the graph walk costs the most accuracy, while removing
+the language model changes nothing. In 45 minutes of normal operation InfraMind raised
+one false alarm.\par\normalfont\medskip
 
-\begin{IEEEkeywords}
-Root cause analysis, incident detection, observability, Kubernetes, microservices,
-fault injection
-\end{IEEEkeywords}
+\noindent{\bfseries\itshape Index Terms.}\ {\bfseries Root cause analysis, incident detection, observability,
+Kubernetes, microservices, fault injection}\par\medskip
 
 \input{sections/setup}
 \input{sections/results}
@@ -59,18 +74,17 @@ fault injection
 \label{app:operator}
 
 Fig.~\ref{fig:operator} shows how a diagnosis is presented to an operator. It was
-captured during a separate demonstration fault (a three-minute pod failure on
-\texttt{productcatalogservice}) and is an illustration only; it is not part of the
-scored evaluation.
+captured during a separate demonstration, a pod failure of three minutes on
+\texttt{productcatalogservice}, and is shown for illustration only; it is not part of
+the scored evaluation.
 
 \begin{figure*}[!t]
   \centering
   \includegraphics[width=\textwidth,trim=15 365 15 1085,clip]{figures/grafana-incidents-demo.png}
-  \caption{Incident view in Grafana during the demonstration fault. Left: the ranked
-  candidate services and the language-model summary of the evidence. Right: the
-  candidates with their scores and graph depth, and the supporting evidence. The
-  faulty service is ranked first, tied on score with \texttt{recommendationservice},
-  one of its callers.}
+  \caption{The incident view in Grafana during the demonstration. Left: the ranked
+  candidates and the language model's summary of the evidence. Right: each candidate's
+  score and graph depth, and the evidence behind it. The faulty service is ranked
+  first, level on score with \texttt{recommendationservice}, one of its callers.}
   \label{fig:operator}
 \end{figure*}
 

@@ -4,22 +4,31 @@
 % Source: summary.json .aggregates (scenario_set = test): top1 and top1_ci95.
 \begin{tikzpicture}
   \begin{axis}[
-    width=\columnwidth, height=5.2cm, ybar, bar width=14pt,
-    ymin=0, ymax=1.18, ytick={0,0.25,0.5,0.75,1}, ylabel={Top-1 accuracy},
-    symbolic x coords={Alertmanager,Random,Highest-error,PageRank,Deepest span,InfraMind}, xtick=data,
+    width=0.95\columnwidth, height=5.4cm, ybar, bar width=15pt,
+    ymin=0, ymax=1.2, ytick={0,0.25,0.5,0.75,1}, ylabel={AC@1},
+    symbolic x coords={Alertmanager,Random,Error rate,PageRank,Deepest span,InfraMind}, xtick={Alertmanager,Random,Error rate,PageRank,Deepest span,InfraMind},
     x tick label style={rotate=30, anchor=east, font=\footnotesize},
-    ymajorgrids, grid style={gray!25}, enlarge x limits=0.12,
-    nodes near coords, nodes near coords style={font=\scriptsize, text=black, yshift=7pt},
-    every node near coord/.append style={/pgf/number format/fixed, /pgf/number format/precision=3}]
-    \addplot+[fill=gray!55, draw=black!70,
-      error bars/.cd, y dir=both, y explicit, error bar style={black}]
-      coordinates {
-      (Alertmanager,0.000) +- (0,0.000) -= (0,0.000)
-      (Random,0.111) +- (0,0.067) -= (0,0.074)
-      (Highest-error,0.000) +- (0,0.000) -= (0,0.000)
-      (PageRank,0.222) +- (0,0.313) -= (0,0.222)
-      (Deepest span,0.519) +- (0,0.366) -= (0,0.340)
-      (InfraMind,0.926) +- (0,0.074) -= (0,0.187)
-      };
+    ymajorgrids, grid style={gray!20}, axis line style={gray!60},
+    enlarge x limits=0.12, tick align=outside,
+    nodes near coords, nodes near coords style={font=\scriptsize, text=black, anchor=south west, xshift=-1pt, yshift=1pt, fill=white, inner sep=1pt},
+    every node near coord/.append style={/pgf/number format/fixed, /pgf/number format/precision=3, /pgf/number format/fixed zerofill}]
+    \addplot+[bar shift=0pt, fill=cAlert, draw=cAlert!70!black,
+      error bars/.cd, y dir=both, y explicit, error bar style={black!70}]
+      coordinates {(Alertmanager,0.000) += (0,0.000) -= (0,0.000)};
+    \addplot+[bar shift=0pt, fill=cRandom, draw=cRandom!70!black,
+      error bars/.cd, y dir=both, y explicit, error bar style={black!70}]
+      coordinates {(Random,0.111) += (0,0.067) -= (0,0.074)};
+    \addplot+[bar shift=0pt, fill=cError, draw=cError!70!black,
+      error bars/.cd, y dir=both, y explicit, error bar style={black!70}]
+      coordinates {(Error rate,0.000) += (0,0.000) -= (0,0.000)};
+    \addplot+[bar shift=0pt, fill=cPagerank, draw=cPagerank!70!black,
+      error bars/.cd, y dir=both, y explicit, error bar style={black!70}]
+      coordinates {(PageRank,0.222) += (0,0.313) -= (0,0.222)};
+    \addplot+[bar shift=0pt, fill=cSpan, draw=cSpan!70!black,
+      error bars/.cd, y dir=both, y explicit, error bar style={black!70}]
+      coordinates {(Deepest span,0.519) += (0,0.366) -= (0,0.340)};
+    \addplot+[bar shift=0pt, fill=cInfra, draw=cInfra!70!black,
+      error bars/.cd, y dir=both, y explicit, error bar style={black!70}]
+      coordinates {(InfraMind,0.926) += (0,0.074) -= (0,0.187)};
   \end{axis}
 \end{tikzpicture}

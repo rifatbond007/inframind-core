@@ -4,28 +4,30 @@
 % Source: summary.json .aggregates (scenario_set = dev); soak.json .aggregate.
 \begin{table}[t]
   \centering
-  \caption{Development split (7 scenarios, 28 scored injections) and the fault-free soak window. Detection is defined as in Table~\ref{tab:main-results}.}
+  \caption{Development set and false alarms}
   \label{tab:dev-and-soak}
   \small
   \setlength{\tabcolsep}{3pt}
   \begin{tabular}{lccc}
     \toprule
-    \multicolumn{4}{l}{\emph{(a) Development split}} \\
-    Method & Detection & Top-1 & MRR \\
+    \multicolumn{4}{l}{\emph{(a) Development set}} \\
+    Method & Detection & AC@1 & MRR \\
     \midrule
     Raw Alertmanager & 0.000 & 0.000 & 0.000 \\
-    Random service & 1.000 & 0.143 & 0.357 \\
-    Highest-error service & 1.000 & 0.179 & 0.179 \\
-    PageRank (MicroRCA-style) & 1.000 & 0.286 & 0.571 \\
+    Random ranking & 1.000 & 0.143 & 0.357 \\
+    Highest error rate & 1.000 & 0.179 & 0.179 \\
+    PageRank (as in MicroRCA) & 1.000 & 0.286 & 0.571 \\
     Deepest erroring span & 0.893 & 0.643 & 0.762 \\
-    InfraMind w/o graph walk & 1.000 & 0.393 & 0.696 \\
+    InfraMind, no graph walk & 1.000 & 0.393 & 0.696 \\
     \textbf{InfraMind} & \textbf{1.000} & \textbf{0.714} & \textbf{0.857} \\
     \midrule
-    \multicolumn{4}{l}{\emph{(b) Fault-free soak window}} \\
-    Source & Window (h) & Alarms & Per hour \\
+    \multicolumn{4}{l}{\emph{(b) Normal operation, no fault injected}} \\
+    Source & Hours & Alarms & Per hour \\
     \midrule
     InfraMind (false alarms) & 0.75 & 1 & 1.33 \\
     Raw Alertmanager (alerts) & 0.75 & 0 & 0.00 \\
     \bottomrule
   \end{tabular}
+  \par\vspace{3pt}
+  {\footnotesize\raggedright (a) 7 scenarios, 28 scored injections; detection as in Table~\ref{tab:main-results}. (b) One recorded window under normal load.\par}
 \end{table}
