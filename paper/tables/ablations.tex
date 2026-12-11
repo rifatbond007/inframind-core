@@ -1,0 +1,27 @@
+% Source: evaluation/results/final/summary.json .aggregates (scenario_set="test", method_kind in {infra, ablation}).
+% Fields: top1, top1_std, top1_ci95, top3, top3_std, mrr, mrr_std, mrr_ci95. Footnotes from PROVENANCE.md.
+\begin{table*}[t]
+  \centering
+  \caption{Ablations on the \emph{test} split. Mean $\pm$ sample std over 5 runs; 95\% cluster-bootstrap CI over 6 scenarios in brackets. $n=27$ scored repeats.}
+  \label{tab:ablations}
+  \footnotesize
+  \begin{tabular}{lrrr}
+    \toprule
+    Variant & Top-1 & Top-3 & MRR \\
+    \midrule
+    InfraMind (full)                         & 0.926 $\pm$ 0.091 [0.74, 1.00] & 1.000 $\pm$ 0.000 & 0.963 $\pm$ 0.046 [0.87, 1.00] \\
+    No correlation\textsuperscript{a}        & 0.926 $\pm$ 0.091 [0.74, 1.00] & 1.000 $\pm$ 0.000 & 0.963 $\pm$ 0.046 [0.87, 1.00] \\
+    No RCA graph                             & 0.741 $\pm$ 0.146 [0.40, 1.00] & 1.000 $\pm$ 0.000 & 0.833 $\pm$ 0.094 [0.61, 1.00] \\
+    No LLM\textsuperscript{b}                & 0.926 $\pm$ 0.091 [0.74, 1.00] & 1.000 $\pm$ 0.000 & 0.963 $\pm$ 0.046 [0.87, 1.00] \\
+    No change correlation\textsuperscript{c} & 1.000 $\pm$ 0.000 [1.00, 1.00] & 1.000 $\pm$ 0.000 & 1.000 $\pm$ 0.000 [1.00, 1.00] \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{2pt}
+  {\scriptsize
+  \begin{flushleft}
+  \textsuperscript{a}The replay ranks all of a fixture's incidents together with or without correlation, so this row cannot show what correlation buys (fewer incidents and alerts per fault).\\
+  \textsuperscript{b}Identical to the full system on every repeat: the LLM only summarizes evidence and never changes the ranking (D1).\\
+  \textsuperscript{c}Exceeds the full system because test-09 r0/r1 carried test-08's recommendationservice rollouts into their 30-min change window (r0 holds 4, r1 holds 2, r4 none); InfraMind ranked recommendationservice first in exactly r0/r1 and was correct in r4, while without change correlation all three are correct. Not tuned (D6; PROVENANCE.md).
+  \end{flushleft}}
+\end{table*}

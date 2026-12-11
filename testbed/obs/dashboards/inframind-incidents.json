@@ -811,7 +811,7 @@
       "panels": []
     },
     {
-      "type": "nodegraph",
+      "type": "nodeGraph",
       "id": 10,
       "title": "Service graph (caller → callee, D2)",
       "description": "InfraMind's own call graph: edges are the calls the RCA worker folded into its graph and the failing calls call_error attributed (red, D30), over the dashboard time range. Ring colour: red = top-1 root cause, orange = other candidate, green = no candidate, grey = emits no traces.",
