@@ -14,8 +14,8 @@ are grouped into incidents. For each incident, the ranker starts at the services
 show symptoms and walks the service call graph towards the services they depend on,
 because a failure travels from the service that breaks back to the services that call
 it. The candidate with the strongest evidence is ranked first. Only then does a
-language model write a short summary of that evidence for the operator; it never
-chooses the root cause, so the diagnosis itself is deterministic and can be audited.
+language model write a short summary of that evidence for the operator; \key{it never
+chooses the root cause, so the diagnosis itself is deterministic and can be audited.}
 Every incident, ranking and summary is stored in PostgreSQL.
 
 \begin{figure*}[!t]
@@ -45,7 +45,7 @@ Chaos Mesh, and misconfigurations by rolling out a Deployment with a broken sett
 
 We use two separate sets of scenarios. The \emph{development} set (seven scenarios)
 was used while building and tuning InfraMind. The \emph{test} set (six scenarios) was
-kept aside and scored exactly once, after every parameter had been frozen. Together
+\key{kept aside and scored exactly once, after every parameter had been frozen.} Together
 they cover four kinds of fault: killing a pod, making a pod fail, killing a container,
 and misconfiguring a service (an address that cannot be reached, or added latency).
 Each scenario breaks exactly one service, which is the true root cause, and is repeated

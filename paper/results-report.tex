@@ -33,11 +33,18 @@
 \hyphenpenalty=10000
 \exhyphenpenalty=10000
 \emergencystretch=3em
+% Yellow highlighter for the key findings (\key{...} in the sections).
+\usepackage{soul}
+\sethlcolor{yellow}
+\soulregister{\texttt}{1}
+\providecommand{\key}[1]{\hl{#1}}
 \usepackage[hidelinks]{hyperref}
 
 \begin{document}
 
-\title{InfraMind: Finding the Root Cause of Incidents\\in Kubernetes Microservices}
+\title{{\normalsize\colorbox{red!80!black}{\textcolor{white}{\bfseries\ DRAFT VERSION, for supervisor review, 11 December 2026\ }}}\\[2pt]
+{\footnotesize\itshape Lines marked in \hl{yellow} are the key findings.}\\[8pt]
+InfraMind: Finding the Root Cause of Incidents\\in Kubernetes Microservices}
 
 \author{
 \IEEEauthorblockN{Md. Rifat Hossain, Abdullah All Moneem, Rayhan Islam Prome}
@@ -56,10 +63,10 @@ detects incidents with statistical methods, and finds the faulty service by walk
 service call graph. A language model then explains the evidence, but never chooses the
 answer. We injected controlled faults into Online Boutique and replayed every recording
 through InfraMind and five baselines. On a test set of six scenarios (27 scored
-injections), InfraMind detected every fault with a median delay of 15.0\,s, ranked the
+injections), \key{InfraMind detected every fault with a median delay of 15.0 s, ranked the
 faulty service first in 0.926 of the injections and among its first three in all of
-them. The best baseline ranked it first in 0.519, and the standard Alertmanager rules
-raised no alert at all. Removing the graph walk costs the most accuracy, while removing
+them.} The best baseline ranked it first in 0.519, and \key{the standard Alertmanager rules
+raised no alert at all.} Removing the graph walk costs the most accuracy, while removing
 the language model changes nothing. In 45 minutes of normal operation InfraMind raised
 one false alarm.\par\normalfont\medskip
 
