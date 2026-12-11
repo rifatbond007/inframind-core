@@ -91,8 +91,8 @@ Table~\ref{tab:per-scenario} shows each test scenario. \key{InfraMind was right 
 27 scored injections and had the faulty service in its first three every time.} Five of
 the six scenarios were solved without a single mistake: a pod kill, a pod failure, a
 container kill and two misconfigurations. Two of them, \texttt{emailservice} and
-\texttt{cartservice}, produce no traces; InfraMind found them from their metrics, their
-logs and the failing calls of the services that use them. Both mistakes come from the
+\texttt{cartservice}, produce no traces; \key{InfraMind found them from their metrics, their
+logs and the failing calls of the services that use them.} Both mistakes come from the
 scenario affected by the leftover changes described above. The median time to detect
 ranged from 0.4\,s to 26.2\,s. It was shortest for \texttt{productcatalogservice}, which
 sits on the path of most user requests, so its failing calls show up almost at once.
@@ -102,8 +102,8 @@ sits on the path of most user requests, so its failing calls show up almost at o
 \subsection{Development set and false alarms}
 \label{sec:results-dev}
 
-Table~\ref{tab:dev-and-soak}(a) gives the development set, where the methods finish in
-the same order as on the test set. InfraMind reached an AC@1 of 0.714 and an MRR of
+Table~\ref{tab:dev-and-soak}(a) gives the development set, \key{where the methods finish in
+the same order as on the test set.} InfraMind reached an AC@1 of 0.714 and an MRR of
 0.857, ahead of deepest erroring span (0.643) and PageRank (0.286), and removing the
 graph walk again cost a lot (0.393). Accuracy is lower than on the test set mainly
 because three development scenarios were recorded before InfraMind captured change
