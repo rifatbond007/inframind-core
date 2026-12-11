@@ -85,7 +85,8 @@ Kubernetes, microservices, fault injection}\par\medskip
 Fig.~\ref{fig:operator} shows how a diagnosis is presented to an operator. It was
 captured during a separate demonstration, a pod failure of three minutes on
 \texttt{productcatalogservice}, and is shown for illustration only; it is not part of
-the scored evaluation.
+the scored evaluation. Fig.~\ref{fig:signals} shows the signals behind that
+diagnosis, as an operator would see them while the fault unfolds.
 
 \begin{figure*}[!t]
   \centering
@@ -95,6 +96,17 @@ the scored evaluation.
   score and graph depth, and the evidence behind it. The faulty service is ranked
   first, level on score with \texttt{recommendationservice}, one of its callers.}
   \label{fig:operator}
+\end{figure*}
+
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=\textwidth,trim=10 660 10 10,clip]{figures/grafana-signals-demo.png}
+  \caption{The signals view in Grafana during the same demonstration. The top row
+  summarises the cluster at a glance; the middle rows show the logs, restarts, CPU and
+  memory of each service, and the bottom rows show InfraMind's own pipeline: signals
+  ingested, anomalies by detector, incidents opened and ranking latency. The red and
+  green dashed bands mark when the fault was applied and when it was removed.}
+  \label{fig:signals}
 \end{figure*}
 
 \end{document}
