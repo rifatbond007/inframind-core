@@ -1,0 +1,77 @@
+% Stand-alone evaluation report (pre-defence): Experimental Setup + Results.
+% Build from paper/:  python3 tools/gen_results.py  (from the repo root: paper/tools/...)
+%                     cd paper && tectonic --outdir build results-report.tex
+\documentclass[conference]{IEEEtran}
+\usepackage{fontspec}
+\setmainfont{texgyretermes}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold, ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{dblfloatfix}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\dbltopfraction}{0.9}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}
+\renewcommand{\dblfloatpagefraction}{0.8}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{InfraMind: Evaluation of Multi-Signal Incident Detection
+and Graph-Guided Root Cause Analysis on Kubernetes}
+
+\author{
+\IEEEauthorblockN{Md. Rifat Hossain, Abdullah All Moneem, Rayhan Islam Prome}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\
+Bangladesh Army International University of Science and Technology (BAIUST)\\
+Supervisor: Golam Moktader Nayeem}
+}
+
+\maketitle
+
+\begin{abstract}
+InfraMind ingests metrics, logs, traces and alerts from a Kubernetes microservice
+application, detects incidents with statistical detectors, and localises the faulty
+service by walking the service dependency graph; a language model only summarises the
+resulting evidence. We evaluate it by injecting controlled faults into Online Boutique
+and replaying every recording through InfraMind and five baselines. On a held-out test
+set of six fault scenarios (27 scored injections), InfraMind detected every fault, with
+a median detection latency of 15.0\,s, ranked the faulty service first in 0.926 of the
+injections and among its top three in all of them. The strongest baseline reached a
+Top-1 accuracy of 0.519, and the stock Alertmanager rules raised no alert for any
+injected fault. An ablation study shows that the dependency-graph walk is the main
+source of accuracy, while the language model has no influence on the diagnosis. Over a
+45-minute fault-free window InfraMind raised one false alarm.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Root cause analysis, incident detection, observability, Kubernetes, microservices,
+fault injection
+\end{IEEEkeywords}
+
+\input{sections/setup}
+\input{sections/results}
+
+\appendices
+\section{Operator view}
+\label{app:operator}
+
+Fig.~\ref{fig:operator} shows how a diagnosis is presented to an operator. It was
+captured during a separate demonstration fault (a three-minute pod failure on
+\texttt{productcatalogservice}) and is an illustration only; it is not part of the
+scored evaluation.
+
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=\textwidth,trim=15 365 15 1085,clip]{figures/grafana-incidents-demo.png}
+  \caption{Incident view in Grafana during the demonstration fault. Left: the ranked
+  candidate services and the language-model summary of the evidence. Right: the
+  candidates with their scores and graph depth, and the supporting evidence. The
+  faulty service is ranked first, tied on score with \texttt{recommendationservice},
+  one of its callers.}
+  \label{fig:operator}
+\end{figure*}
+
+\end{document}

@@ -1,0 +1,70 @@
+% Experimental setup. Facts come from the testbed configuration, the scenario YAMLs,
+% src/inframind/evaluation/ (config.py, scoring.py, runner/replay.py) and
+% evaluation/results/final/PROVENANCE.md.
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Testbed}
+\label{sec:setup-testbed}
+
+All experiments run on a local Kubernetes cluster created with kind (one
+control-plane node and one worker node). The system under test is Google's Online
+Boutique (v0.10.7), an e-commerce application of ten microservices backed by Redis,
+with its synthetic load generator active throughout every recording. Metrics are
+collected by Prometheus through the standard kube-prometheus-stack, logs by Grafana
+Loki, and distributed traces by Jaeger through OpenTelemetry. Four services
+(\texttt{adservice}, \texttt{cartservice}, \texttt{shippingservice},
+\texttt{emailservice}) emit no traces, so the dependency graph observed at run time is
+partial; InfraMind must still localise faults in these services from metrics, logs
+and the failing calls of their callers. Faults are injected with Chaos Mesh or, for
+misconfigurations, by rolling out a Deployment with a corrupted setting.
+
+\subsection{Fault scenarios and protocol}
+\label{sec:setup-protocol}
+
+We use two disjoint sets of scenarios. The \emph{development} set (seven scenarios)
+was used while building and tuning InfraMind. The \emph{test} set (six scenarios) was
+held out and scored exactly once, after all parameters were frozen. Together the
+scenarios cover four fault classes: pod kill, pod failure, container kill, and
+configuration faults (an unreachable dependency address or injected latency). Each
+scenario targets one service, which is the ground-truth root cause, and is repeated
+five times.
+
+Each injection follows the same protocol: a ten-minute fault-free baseline, the fault
+itself (three to five minutes), and a recovery window. The recorder refuses to inject
+unless the baseline contains sufficient traced traffic, and verifies that the fault
+actually took effect before keeping the recording. An injection is excluded from
+scoring when the cluster was not quiescent before the fault, i.e.\ an incident was
+already open at onset or more than twenty anomalies preceded it.
+
+Every injection is stored as a fixture (the full signal stream, the observed call
+graph and the Kubernetes change events) and \emph{replayed} offline through the same
+detection, correlation and ranking code that runs live. Replay gives every method
+identical inputs and makes each result reproducible from a scenario identifier and
+seed.
+
+\subsection{Baselines}
+\label{sec:setup-baselines}
+
+We compare against five baselines. \emph{Raw Alertmanager} uses the unmodified
+alerting rules shipped with kube-prometheus-stack, i.e.\ what an operator receives
+without InfraMind, and blames the service that appears most often in the fired alerts. \emph{Random service} ranks services uniformly at random.
+\emph{Highest-error service} ranks services by their metric error rate. \emph{Deepest erroring span} blames the service that owns the deepest
+failing span in the collected traces. \emph{PageRank} runs a personalised PageRank,
+seeded by the anomaly scores of the symptomatic services, over the observed call graph,
+in the style of MicroRCA. In addition, four ablations
+each remove one component of InfraMind.
+
+\subsection{Metrics}
+\label{sec:setup-metrics}
+
+A fault is \emph{detected} when an incident opens within 120\,s of fault onset.
+\emph{Top-1} and \emph{Top-3 accuracy} are the fractions of scored injections in
+which the faulty service is ranked first or among the first three, and \emph{MRR} is
+the mean reciprocal rank of the faulty service. \emph{Detection latency} is the time
+from fault onset to the opening of the incident, measured on the event timestamps of
+the signals; it therefore excludes the 30\,s polling interval of the collectors,
+which a live deployment adds. False alarms are counted on a separate 45-minute
+fault-free soak window. For every metric we report the mean and the sample standard
+deviation over the five repeated runs, and a 95\% confidence interval from a cluster
+bootstrap that resamples whole scenarios (10{,}000 resamples, fixed seed).
