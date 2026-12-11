@@ -82,31 +82,27 @@ Kubernetes, microservices, fault injection}\par\medskip
 \section{Operator view}
 \label{app:operator}
 
-Fig.~\ref{fig:operator} shows how a diagnosis is presented to an operator. It was
+Fig.~\ref{fig:operator}(a) shows how a diagnosis is presented to an operator. It was
 captured during a separate demonstration, a pod failure of three minutes on
 \texttt{productcatalogservice}, and is shown for illustration only; it is not part of
-the scored evaluation. Fig.~\ref{fig:signals} shows the signals behind that
+the scored evaluation. Fig.~\ref{fig:operator}(b) shows the signals behind that
 diagnosis, as an operator would see them while the fault unfolds.
 
-\begin{figure*}[!t]
+\begin{figure*}[p]
   \centering
-  \includegraphics[width=\textwidth,trim=15 365 15 1085,clip]{figures/grafana-incidents-demo.png}
-  \caption{The incident view in Grafana during the demonstration. Left: the ranked
-  candidates and the language model's summary of the evidence. Right: each candidate's
-  score and graph depth, and the evidence behind it. The faulty service is ranked
-  first, level on score with \texttt{recommendationservice}, one of its callers.}
+  \includegraphics[width=0.83\textwidth,trim=15 365 15 1085,clip]{figures/grafana-incidents-demo.png}\\[2pt]
+  {\footnotesize (a) Incident view}\\[8pt]
+  \includegraphics[width=0.83\textwidth,trim=10 660 10 10,clip]{figures/grafana-signals-demo.png}\\[2pt]
+  {\footnotesize (b) Signals view}
+  \caption{InfraMind in Grafana during the demonstration. (a) The incident view: the
+  ranked candidates and the language model's summary on the left, each candidate's
+  score, graph depth and supporting evidence on the right. The faulty service is ranked
+  first, level on score with \texttt{recommendationservice}, one of its callers.
+  (b) The signals view: the top row summarises the cluster at a glance, the middle rows
+  show the logs, restarts, CPU and memory of each service, and the bottom rows show
+  InfraMind's own pipeline. The red and green dashed bands mark when the fault was
+  applied and when it was removed.}
   \label{fig:operator}
-\end{figure*}
-
-\begin{figure*}[!t]
-  \centering
-  \includegraphics[width=\textwidth,trim=10 660 10 10,clip]{figures/grafana-signals-demo.png}
-  \caption{The signals view in Grafana during the same demonstration. The top row
-  summarises the cluster at a glance; the middle rows show the logs, restarts, CPU and
-  memory of each service, and the bottom rows show InfraMind's own pipeline: signals
-  ingested, anomalies by detector, incidents opened and ranking latency. The red and
-  green dashed bands mark when the fault was applied and when it was removed.}
-  \label{fig:signals}
 \end{figure*}
 
 \end{document}
