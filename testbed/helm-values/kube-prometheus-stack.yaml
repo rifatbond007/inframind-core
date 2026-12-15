@@ -1,0 +1,221 @@
+# testbed/helm-values/kube-prometheus-stack.yaml
+#
+# Slim-default values for the kube-prometheus-stack chart (55.7.0). Pinned
+# versions in the plan: chart 55.7.0 (Nov 2024). The values below are
+# tuned for the 7 GiB dev box (working set ≤ 5.5 GiB total across the
+# whole P1 stack) and assume the NodePort port maps already in
+# `testbed/kind/cluster.yaml` — the `service.type=NodePort` +
+# `service.nodePort` settings must stay in sync with those mappings.
+#
+# Memory levers if Prometheus OOMs on a busier scrape:
+#   1. drop `prometheus.resources.limits.memory` from 768Mi to 512Mi
+#   2. drop `prometheus.prometheusSpec.retention` from 6h to 4h
+#   3. drop `prometheus.prometheusSpec.retentionSize` from 10GB to 6GB
+# Document the change in docs/PROGRESS.md and keep the chart version
+# pinned.
+#
+# Why NodePort and not port-forward: standard 09 §9.5 + the P1→P2 gate
+# (smoke-testbed curls `localhost:<port>`) require the services to be
+# reachable from the host without per-pod port-forwards. The kind node
+# host-side port mappings in cluster.yaml (30090/30300/30093/30100/
+# 30686/30317/30318) cover exactly the observability stack's NodePort
+# range. If you change a port here, change the matching port in
+# cluster.yaml AND restart the kind cluster.
+#
+# References:
+#   - chart 55.7.0 values: https://github.com/prometheus-community/helm-charts/blob/kube-prometheus-stack-55.7.0/charts/kube-prometheus-stack/values.yaml
+#   - D4 (NodePort requirement): docs/decision-tree.md
+
+# --- Prometheus ---
+prometheus:
+  enabled: true
+  prometheusSpec:
+    replicas: 1
+    retention: 6h
+    retentionSize: "10GB"
+    resources:
+      limits:
+        cpu: 1
+        memory: 768Mi
+      requests:
+        cpu: 100m
+        memory: 256Mi
+    # Standard scrape config for kind: scrape the kubelet on the
+    # in-cluster cAdvisor port. The chart's default serviceMonitor
+    # selectors cover this; we don't need to override.
+    serviceMonitorSelectorNilUsesHelmValues: true
+    # Scrape the InfraMind processes that `make up` runs in docker compose on
+    # the dev host, so the "InfraMind / Signals" Grafana dashboard can graph
+    # the pipeline next to the signals it ingests. KIND_HOST_GATEWAY is the
+    # same placeholder the Alertmanager webhook uses (resolved by
+    # testbed/obs/install.sh). Ports are the host ports in docker-compose.yml.
+    # A stopped process just shows as `up == 0`; no alert rule targets it.
+    # (Under `make up-app` the chart's ServiceMonitor/PodMonitor do this.)
+    additionalScrapeConfigs:
+      - job_name: inframind-compose
+        scrape_interval: 15s
+        static_configs:
+          - targets: ["KIND_HOST_GATEWAY:8080"]
+            labels: {component: api}
+          - targets: ["KIND_HOST_GATEWAY:9100"]
+            labels: {component: detection}
+          - targets: ["KIND_HOST_GATEWAY:9101"]
+            labels: {component: rca}
+          - targets: ["KIND_HOST_GATEWAY:9102"]
+            labels: {component: ingestion-prometheus}
+          - targets: ["KIND_HOST_GATEWAY:9103"]
+            labels: {component: ingestion-loki}
+          - targets: ["KIND_HOST_GATEWAY:9104"]
+            labels: {component: ingestion-jaeger}
+      # Chaos Mesh controller events (Applied/Recovered), for the "Chaos faults" markers on the
+      # InfraMind dashboards. Display only: no detector or alert rule reads it. One controller
+      # replica (testbed/helm-values/chaos-mesh.yaml), so the Service reaches every event.
+      - job_name: chaos-mesh
+        scrape_interval: 15s
+        static_configs:
+          - targets: ["chaos-mesh-controller-manager.chaos-mesh.svc:10080"]
+  service:
+    type: NodePort
+    nodePort: 30090
+    port: 9090
+    targetPort: 9090
+
+# --- Alertmanager ---
+alertmanager:
+  enabled: true
+  # P3: forward every alert to the InfraMind API running on the dev host. KIND_HOST_GATEWAY is a
+  # placeholder that `testbed/obs/install.sh` replaces with the gateway of the `kind` docker
+  # network (`docker network inspect kind`); kind pods cannot reach the host as `localhost`, and
+  # the gateway differs between Docker Engine and Docker Desktop, so it is never hard-coded. The bearer token is a dev-only placeholder that must match the
+  # API's INFRAMIND_ALERT_WEBHOOK_SECRET; real deployments take it from a Secret (P8).
+  # Setting `config` replaces the chart default, so the default inhibit rules are repeated here.
+  config:
+    global:
+      resolve_timeout: 5m
+    inhibit_rules:
+      - source_matchers: ['severity = "critical"']
+        target_matchers: ['severity =~ "warning|info"']
+        equal: [namespace, alertname]
+      - source_matchers: ['severity = "warning"']
+        target_matchers: ['severity = "info"']
+        equal: [namespace, alertname]
+    route:
+      receiver: inframind
+      group_by: [namespace, alertname]
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 4h
+      routes:
+        - receiver: "null"
+          matchers: ['alertname =~ "Watchdog|InfoInhibitor"']
+    receivers:
+      - name: "null"
+      - name: inframind
+        webhook_configs:
+          - url: http://KIND_HOST_GATEWAY:8080/webhooks/alertmanager
+            send_resolved: true
+            http_config:
+              authorization:
+                type: Bearer
+                credentials: dev-secret
+  alertmanagerSpec:
+    replicas: 1
+    resources:
+      limits:
+        cpu: 200m
+        memory: 128Mi
+      requests:
+        cpu: 50m
+        memory: 64Mi
+  service:
+    type: NodePort
+    nodePort: 30093
+    port: 9093
+    targetPort: 9093
+
+# --- Grafana ---
+grafana:
+  enabled: true
+  # Default admin / password is admin / prom-operator; the dev box is
+  # local-only so this is fine. The standard 09 §9.6 "no real secrets"
+  # rule still applies — don't ship a production password here.
+  adminPassword: prom-operator
+  # The chart's ~27 default dashboards (Kubernetes / *, Node Exporter / *,
+  # etcd, CoreDNS, ...) are not used by InfraMind and bury the one that is.
+  # Only testbed/obs/dashboards/ (loaded by install.sh) is shown. Set to
+  # true to bring the community dashboards back.
+  defaultDashboardsEnabled: false
+  resources:
+    limits:
+      cpu: 200m
+      memory: 256Mi
+    requests:
+      cpu: 50m
+      memory: 128Mi
+  service:
+    type: NodePort
+    nodePort: 30300
+    port: 3000
+    targetPort: 3000
+  # Grafana Live (real-time dashboard push over a WebSocket) is unused
+  # here, and its frontend opens `/api/live/ws` before login, which logs
+  # "WebSocket connection ... failed: HTTP Authentication failed" on the
+  # login page. max_connections: 0 turns Live off.
+  grafana.ini:
+    live:
+      max_connections: 0
+  # Pre-load the observability stack as datasources so the smoke test
+  # and the eval dashboard (P7) work out of the box. The chart's
+  # default provisioning already marks Prometheus as the default
+  # datasource; do NOT set `isDefault: true` on additional entries
+  # (Grafana rejects "only one default per org").
+  additionalDataSources:
+    - name: Prometheus
+      type: prometheus
+      url: http://kube-prometheus-stack-prometheus:9090
+      access: proxy
+    - name: Loki
+      type: loki
+      url: http://loki-gateway:80
+      access: proxy
+      # Loki runs without a ruler storage backend, so Grafana's alert
+      # rule pages got a 400 ("GetRuleGroup unsupported in rule local
+      # store") probing it. Alert rules come from Prometheus only.
+      jsonData:
+        manageAlerts: false
+    - name: Jaeger
+      type: jaeger
+      url: http://jaeger-query:16686
+      access: proxy
+    # InfraMind's own output (incidents, RCA candidates, evidence, alerts,
+    # change events) lives in the compose Postgres (D20), published on the
+    # host's :5432 and reached from kind via KIND_HOST_GATEWAY, the same
+    # route Prometheus uses to scrape the compose processes. The credentials
+    # are the compose dev-only defaults, never a real secret (standard 09).
+    # The "InfraMind / Incidents" dashboard reads it by this uid.
+    - name: InfraMind Postgres
+      uid: inframind-postgres
+      type: postgres
+      url: KIND_HOST_GATEWAY:5432
+      user: inframind
+      access: proxy
+      jsonData:
+        database: inframind
+        sslmode: disable
+        postgresVersion: 1600
+        timescaledb: false
+      secureJsonData:
+        password: inframind
+
+# --- node-exporter, kube-state-metrics, etc. (chart defaults are fine) ---
+nodeExporter:
+  enabled: true
+kubeStateMetrics:
+  enabled: true
+
+# --- Operator toggles we don't need for the P1 smoke test ---
+# (disable to save a few MB of operator pods on the 7 GiB host)
+pushgateway:
+  enabled: false
+thanosRuler:
+  enabled: false

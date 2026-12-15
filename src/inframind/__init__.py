@@ -13,5 +13,5 @@ Top-level modules (filled in by their owning phase; see docs/PROGRESS.md):
 * :mod:`inframind.api`        — FastAPI surface (/metrics, /healthz).
 """
 
-__version__ = "0.0.0"
+__version__ = "0.1.0"
 __all__ = ["__version__"]

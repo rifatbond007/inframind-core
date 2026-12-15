@@ -1,0 +1,57 @@
+{
+  "edges": [
+    {
+      "caller": "checkoutservice",
+      "callee": "productcatalogservice",
+      "weight": 5.695379286181588,
+      "observations": 1524,
+      "stub": false,
+      "last_observed_at": "2026-12-06T12:46:42.828479+00:00"
+    },
+    {
+      "caller": "frontend",
+      "callee": "checkoutservice",
+      "weight": 81.88449210044953,
+      "observations": 619,
+      "stub": false,
+      "last_observed_at": "2026-12-06T12:46:42.820988+00:00"
+    },
+    {
+      "caller": "frontend",
+      "callee": "productcatalogservice",
+      "weight": 6.076859893865919,
+      "observations": 66749,
+      "stub": false,
+      "last_observed_at": "2026-12-06T12:46:48.129621+00:00"
+    },
+    {
+      "caller": "frontend",
+      "callee": "recommendationservice",
+      "weight": 31.471200877821904,
+      "observations": 12337,
+      "stub": false,
+      "last_observed_at": "2026-12-06T12:46:48.124529+00:00"
+    },
+    {
+      "caller": "recommendationservice",
+      "callee": "productcatalogservice",
+      "weight": 12.568541774352608,
+      "observations": 9517,
+      "stub": false,
+      "last_observed_at": "2026-12-06T12:46:48.125137+00:00"
+    }
+  ],
+  "callers": {
+    "checkoutservice": [
+      "frontend"
+    ],
+    "productcatalogservice": [
+      "checkoutservice",
+      "frontend",
+      "recommendationservice"
+    ],
+    "recommendationservice": [
+      "frontend"
+    ]
+  }
+}

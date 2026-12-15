@@ -1,0 +1,13 @@
+{
+  "scenario_id": "soak-01-fault-free",
+  "seed": 3001,
+  "repeat": 0,
+  "onset_ts": "2026-12-06T14:45:23.483244+00:00",
+  "window_s": 2700.0,
+  "recorded_at": "2026-12-06T15:31:08.484163+00:00",
+  "baseline_s": 600.0,
+  "recorded_live": true,
+  "changes_recorded": true,
+  "change_events": 0,
+  "fault_free": true
+}

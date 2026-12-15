@@ -1,0 +1,36 @@
+{
+  "events": [
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T12:08:17.098189Z",
+      "revision": "8",
+      "prev_revision": "7"
+    },
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T12:13:29.786472Z",
+      "revision": "9",
+      "prev_revision": "8"
+    },
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T12:25:15.122238Z",
+      "revision": "10",
+      "prev_revision": "9"
+    },
+    {
+      "service": "recommendationservice",
+      "kind": "deployment_rollout",
+      "resource": "deploy/recommendationservice",
+      "occurred_at": "2026-12-06T12:30:27.723929Z",
+      "revision": "11",
+      "prev_revision": "10"
+    }
+  ]
+}

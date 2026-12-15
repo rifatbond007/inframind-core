@@ -1,0 +1,136 @@
+% Results section. Every number appears in the generated tables (paper/tables/, built by
+% paper/tools/gen_results.py) or in evaluation/results/final/ (summary.json, soak.json,
+% the per-method CSVs). results-claims.md maps each claim to its source.
+\section{Results}
+\label{sec:results}
+
+This section answers four questions. How well does InfraMind find the faulty service
+compared with the baselines (Section~\ref{sec:results-main})? Which of its parts make
+the difference (Section~\ref{sec:results-ablation})? Where does it go wrong
+(Section~\ref{sec:results-perscenario})? And how often does it raise an alarm when
+nothing is broken (Section~\ref{sec:results-dev})? All test numbers come from one
+scoring pass, run after the system was frozen.
+
+\subsection{Finding the faulty service}
+\label{sec:results-main}
+
+Table~\ref{tab:main-results} and Fig.~\ref{fig:top1} give the test results. \key{InfraMind
+detected every fault and ranked the faulty service first in 0.926 of the scored
+injections} ($\pm$0.091 across runs). \key{The faulty service was always among its first
+three candidates} (AC@3 of 1.000), its mean reciprocal rank was 0.963, and the median
+time to open an incident was 15.0\,s.
+
+The best baseline, deepest erroring span, ranked the right service first in 0.519 of
+the injections and returned a ranking in only 0.704 of them. It needs failing spans in
+the traces, and four of the ten services produce no traces at all. PageRank, which also
+uses the call graph, had the right service in its first three as often (0.704) but put
+it first in only 0.222 of the injections. The simple metric based methods did no
+better than chance: random ranking reached 0.111, and ranking by error rate never put
+the faulty service first. Whenever it gave an answer, it blamed a service that calls
+the faulty one, almost always \texttt{frontend}, where users first see the errors. Most
+striking of all, \key{the standard Alertmanager rules did not fire a single alert for any of
+the injected faults}, so an operator relying on them alone would never have been told.
+
+With only six test scenarios, the confidence intervals are wide (InfraMind
+[0.74, 1.00], deepest erroring span [0.18, 0.88]). InfraMind's interval lies fully above
+those of random ranking, PageRank and the error rate method, but it overlaps with that
+of the deepest span method. \key{We therefore read the results as a clear and consistent
+ordering of the methods, not as a statistically significant win over the strongest
+baseline.}
+
+\input{tables/main-results}
+
+\begin{figure}[!t]
+  \centering
+  \input{figures/top1-by-method}
+  \caption{How often each method ranks the faulty service first (AC@1) on the test set.
+  Error bars show the 95\% confidence interval.}
+  \label{fig:top1}
+\end{figure}
+
+\subsection{Which parts matter}
+\label{sec:results-ablation}
+
+Table~\ref{tab:ablations} and Fig.~\ref{fig:ablation} remove one part of InfraMind at a
+time. \key{Taking away the graph walk hurts the most: AC@1 falls from 0.926 to 0.741} and MRR
+from 0.963 to 0.833. Without the graph, the ranker can no longer tell the broken service
+apart from the callers that only suffer its symptoms. \key{The graph walk is the heart of
+the method.}
+
+\key{Taking away the language model changes nothing, and that is intended.} The model only
+turns the evidence into a readable summary; it has no say in which service is blamed.
+Taking away incident correlation also leaves the ranking unchanged. Correlation exists
+to cut the number of incidents and alerts per fault, and offline replay ranks all
+incidents of a recording together, so its benefit does not show up in these numbers.
+
+Taking away change correlation \emph{raises} AC@1 to 1.000, which needs an explanation.
+The whole gain comes from the pod failure scenario on \texttt{productcatalogservice},
+which was recorded straight after the misconfiguration scenario on
+\texttt{recommendationservice}. In two of its three scored injections, the 30 minute
+window of recent changes still held the rollouts from that earlier scenario, and change
+correlation pointed InfraMind at \texttt{recommendationservice}. In the third injection
+no such rollouts were left, and InfraMind was right. \key{The drop is therefore caused by
+recording one scenario directly after another, not by a flaw in change correlation,}
+which is exactly what lets InfraMind catch misconfigurations. We report it as it is and
+did not tune anything on the test set.
+
+\input{tables/ablations}
+
+\begin{figure}[!t]
+  \centering
+  \input{figures/ablation-chart}
+  \caption{AC@1 on the test set with one part of InfraMind removed. Red marks a loss,
+  yellow a gain, blue no change.}
+  \label{fig:ablation}
+\end{figure}
+
+\subsection{Scenario by scenario}
+\label{sec:results-perscenario}
+
+Table~\ref{tab:per-scenario} shows each test scenario. \key{InfraMind was right in 25 of the
+27 scored injections and had the faulty service in its first three every time.} Five of
+the six scenarios were solved without a single mistake: a pod kill, a pod failure, a
+container kill and two misconfigurations. Two of them, \texttt{emailservice} and
+\texttt{cartservice}, produce no traces; \key{InfraMind found them from their metrics, their
+logs and the failing calls of the services that use them.} Both mistakes come from the
+scenario affected by the leftover changes described above. The median time to detect
+ranged from 0.4\,s to 26.2\,s. It was shortest for \texttt{productcatalogservice}, which
+sits on the path of most user requests, so its failing calls show up almost at once.
+
+\input{tables/per-scenario}
+
+\subsection{Development set and false alarms}
+\label{sec:results-dev}
+
+Table~\ref{tab:dev-and-soak}(a) gives the development set, \key{where the methods finish in
+the same order as on the test set.} InfraMind reached an AC@1 of 0.714 and an MRR of
+0.857, ahead of deepest erroring span (0.643) and PageRank (0.286), and removing the
+graph walk again cost a lot (0.393). Accuracy is lower than on the test set mainly
+because three development scenarios were recorded before InfraMind captured change
+events. For these, including a misconfiguration of \texttt{frontend}, it had no change
+evidence to work with.
+
+To count false alarms, we recorded 45 minutes of normal operation with no fault at all
+(Table~\ref{tab:dev-and-soak}(b)). InfraMind opened one incident, on \texttt{frontend},
+\key{which is 1.33 false alarms per hour.} Alertmanager stayed silent in the same window, but,
+as shown above, it also stayed silent during every real fault.
+
+\input{tables/dev-and-soak}
+
+\subsection{Limitations}
+\label{sec:results-threats}
+
+\emph{Sample size.} Six test and seven development scenarios, each run five times, give
+wide confidence intervals. The results show a clear order of methods, but not a
+significant margin over every baseline.
+\emph{Fault types.} Faults that stress the CPU, memory or network were prepared but
+have not yet been validated on the testbed, so they are not included. The faults we
+evaluate act on pods, containers and configuration.
+\emph{Recording conditions.} Two test scenarios were recorded on a different machine (a
+hosted development container) from the rest, though all runs of one scenario always
+share a machine. Recording one scenario straight after another left old changes in the
+window of one scenario.
+\emph{What was not measured.} Detection latency leaves out the 30\,s collection
+interval; replay cannot measure how many alerts correlation saves; the baseline that
+asks a language model alone was not run; and the false alarm rate rests on a single
+45 minute window.

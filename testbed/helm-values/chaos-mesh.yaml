@@ -1,0 +1,167 @@
+# testbed/helm-values/chaos-mesh.yaml
+#
+# Slim-default values for the Chaos Mesh Helm chart (2.7.2).
+#
+# D2 FIX (socket path): the kind node's containerd socket is exposed
+# at /var/run/docker.sock via `extraMounts` in testbed/kind/cluster.yaml.
+# chaos-daemon reads it with `chaosDaemon.runtime=docker` and
+# `chaosDaemon.socketPath=/var/run/docker.sock`. This is the documented
+# path for kind in 2026; the chart's `runtime=containerd` mode expects
+# the daemon to mount the in-node socket directly, which is harder to
+# plumb through kind's container-in-container model.
+#
+# How the chart actually mounts the socket (verified by `helm template`
+# against chart 2.7.2):
+#   - the daemon's --runtime-socket-path arg is set to
+#     `/host-run/<basename of socketPath>` (here: /host-run/docker.sock)
+#   - the daemon's hostPath volume is the *parent directory* of
+#     socketPath (here: /var/run), mounted at /host-run in the Pod
+#   - so the file the daemon reads is /host-run/docker.sock in the Pod,
+#     which is the host's /var/run/docker.sock
+# `chaosDaemon.mountPath` is NOT a real chart key (verified: ignored
+# by 2.7.2's _helpers.tpl). Do not add it back.
+#
+# Architecture:
+#   chaos-controller-manager  (Deployment, 1 replica) — validates CRs
+#   chaos-daemon              (DaemonSet, 1 per node) — applies faults
+#   chaos-dashboard           (Deployment, optional) — UI; disabled in slim
+#
+# Memory levers if Chaos Mesh OOMs:
+#   1. drop `controllerManager.resources.limits.memory` from 384Mi to 256Mi
+#   2. drop `chaosDaemon.resources.limits.memory` from 256Mi to 192Mi
+#   3. (long runs) raise the controller's `GOGC` env to 200
+#
+# References:
+#   - chart 2.7.2 values: https://github.com/chaos-mesh/chaos-mesh/blob/v2.7.2/helm/chaos-mesh/values.yaml
+#   - D2 (Chaos Mesh socket path): docs/decision-tree.md
+#   - testbed/kind/cluster.yaml (extraMounts plumbing)
+
+# --- Controller manager ---
+# Cluster-scoped: our chaos CRs live in `chaos-testing` and select pods in
+# `default`. With `clusterScoped: false` the controller only reconciles CRs
+# in `targetNamespace`, so CRs in `chaos-testing` were validated by the
+# webhook but never acted on (empty .status, no events, no pod killed).
+# The "too many open files" CrashLoop seen on the first bring-up was the
+# host's fs.inotify.max_user_instances (default 128), not the watch
+# surface; `bootstrap.sh` warns when it is below 512. `targetNamespace`
+# only matters when clusterScoped is false; it is kept at `default`.
+controllerManager:
+  replicaCount: 1
+  targetNamespace: default
+  # enableFilterNamespace at the top of controllerManager (NOT under
+  # .selector — that location is silently ignored by chart 2.7.2).
+  # When true, the controller only injects into namespaces carrying the
+  # annotation `chaos-mesh.org/inject=enabled`. We leave it at the
+  # chart default (false) for the slim default: the cluster is
+  # single-tenant and the SUT lives in `default`, so the annotation
+  # opt-in is unnecessary friction. Switch to `true` on a multi-tenant
+  # cluster or in the `make testbed-full` profile.
+  enableFilterNamespace: false
+  resources:
+    limits:
+      cpu: 500m
+      memory: 384Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  # Controllers and webhooks are left at the chart default ("*"). Listing
+  # only podchaos/networkchaos/stresschaos/workflows looked like a
+  # fd-saving slim-down, but it disables Chaos Mesh's shared lifecycle
+  # controllers: webhooks still validated every CR while nothing
+  # reconciled it (no finalizer, empty .status, no pod ever killed).
+  # The fd CrashLoop was the host's fs.inotify.max_user_instances, not
+  # the controller count; see testbed/kind/bootstrap.sh pre-flight.
+
+# --- Daemon ---
+# Runs on every node. Mounts /var/run/docker.sock (D2 plumbing from
+# cluster.yaml). Applies faults (pod-kill, network-delay, cpu-stress,
+# stress-memory, oom-kill) on Pods scheduled to its node.
+chaosDaemon:
+  # D2-Chaos-runtime (approved 2026-11-16): the kind node runs containerd,
+  # so the daemon talks to it as containerd. With `runtime: docker` against
+  # this node every daemon-path fault (container-kill, StressChaos,
+  # NetworkChaos) failed with "expected docker:// but got containerd://"
+  # while PodChaos pod-kill/pod-failure (Kubernetes API) worked. The chart
+  # mounts the parent dir (/run/containerd) at /host-run, so the daemon
+  # reads /host-run/containerd.sock = the node's containerd socket. The
+  # /var/run/docker.sock extraMount in testbed/kind/cluster.yaml is now
+  # unused; it stays until the next cluster re-create (no restart needed).
+  runtime: containerd
+  socketPath: /run/containerd/containerd.sock
+  # resource caps for the daemon
+  resources:
+    limits:
+      cpu: 200m
+      memory: 256Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi
+  # chaos-daemon needs NET_ADMIN to inject tc qdisc delays. The chart
+  # grants this via hostNetwork on the DaemonSet when
+  # `chaosDaemon.hostNetwork` is true. We keep it on so networkchaos CRs
+  # work.
+  hostNetwork: true
+  # Privileged (the chart default): with the containerd runtime the daemon
+  # enters the target container's namespaces to kill, stress or delay it.
+  # Local kind testbed only (D8: no production use).
+  privileged: true
+  # The chart's default image runs as PID 1 in the DaemonSet Pod; no
+  # extra args needed for the docker-runtime path. The chart 2.7.2
+  # values schema expects an object {registry, repository, tag}, not
+  # a string — that's the shape we use.
+  #
+  # The tag MUST be `v2.7.2` (with the `v` prefix) — the chart's
+  # default is `v2.7.2` and chaos-mesh's published images all carry
+  # the `v` prefix in their tags. A tag of `2.7.2` resolves to an
+  # image that doesn't exist in ghcr.io and produces
+  # `ImagePullBackOff` on the chaos-daemon Pod.
+  image:
+    registry: ghcr.io
+    repository: chaos-mesh/chaos-daemon
+    tag: v2.7.2
+
+# --- Dashboard (disabled for slim default) ---
+# The dashboard is a 1-pod React app; it adds ~150 MiB and isn't on the
+# smoke-test path. Re-enable in the `make testbed-full` profile.
+# The chart 2.7.2 key is `create`, not `enabled`: `enabled: false` was
+# silently ignored, so the dashboard ran anyway (and asked for a token).
+dashboard:
+  create: false
+
+# --- DNS Chaos (we don't need it for P1/P7) ---
+# Same chart quirk as the dashboard: the key is `create`.
+dnsServer:
+  create: false
+
+# --- Webhook server (RBAC) ---
+# Required for chaos experiments that need ServiceAccount manipulation.
+webhook:
+  enabled: true
+  resources:
+    limits:
+      cpu: 200m
+      memory: 128Mi
+    requests:
+      cpu: 50m
+      memory: 64Mi
+
+# --- Image pull policy ---
+imagePullPolicy: IfNotPresent
+
+# Cluster scope: required so CRs in `chaos-testing` can target pods in
+# `default` (see the controllerManager comment above).
+clusterScoped: true
+
+# --- Service account ---
+# The default SA `chaos-mesh` is created automatically with the
+# clusterrole/clusterrolebinding the chart ships. We add no overrides.
+serviceAccount:
+  create: true
+  name: chaos-mesh
+
+# --- Install CRDs? ---
+# The chart's `crds.install` defaults to true; we keep it. The 5 CRs
+# in testbed/chaos/ are typed as `PodChaos`, `NetworkChaos`, `StressChaos`
+# and would fail validation without the CRDs.
+crds:
+  install: true

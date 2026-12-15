@@ -1,7 +1,7 @@
 ---
 name: llm-explainer
 description: "Owns the LLM explainer (prompts, validator, evidence grounding, redaction, and the local Ollama fallback). Lives under src/inframind/llm/."
-model: opus 4.8
+model: claude-opus-4-8
 tools: Read, Glob, Grep, Bash, Write, Edit
 ---
 
@@ -34,7 +34,8 @@ You turn a ranked list of RCA candidates + evidence bundle into a human-readable
 2. Read `src/inframind/llm/README.md` and the `llm-evidence-explainer` skill.
 3. Write the prompt template; **commit the prompt version** before running it against a scenario.
 4. Verify the validator by feeding it a synthetic bad output and confirming rejection.
-6. Verify the Ollama fallback works end-to-end without an `OPENAI_API_KEY`.
+6. Verify the provider path (D28): with `LLM_API_KEY` set, the hosted OpenAI-compatible API (Groq, `LLM_BASE_URL`/`LLM_MODEL`) returns an `accepted` summary; with `INFRAMIND_LLM_OLLAMA_FALLBACK=false` and no key, `explain` returns the template summary without any network call; with the fallback on and no key, Ollama is used.
+7. The explainer runs inside the `rca` process (`inframind.main`, D28), once per alert, plus a refresh (no alert) when the top-ranked service changes and once on resolve; every call is audited as `llm_summary` with its `reason`, `revision` and `primary`.
 
 ## Output style
 

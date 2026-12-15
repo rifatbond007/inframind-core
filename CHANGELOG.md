@@ -5,6 +5,80 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.1.0] — 2026-12-15 — prototype and evaluation (P0–P8)
+
+### Added
+- Fault-free soak run (D6): `make eval-live-soak` records a 45-minute window with nothing
+  injected (`evaluation/scenarios/soak/`), and `make eval-soak` scores it as false alarms
+  per hour, next to the raw Alertmanager alerts in the same window, into `soak.json`.
+  `--soak` was accepted before but did nothing.
+- `make eval-ablation` now runs the four ablations (no-correlation, no-rca, no-llm,
+  no-change-correlation) on every scored fixture and stops with exit code 7 if `no-llm`
+  ever decides differently from InfraMind (D1). `--ablation` was accepted before but did
+  nothing, and crashed on a missing import.
+- Evaluation aggregates report `<metric>_std` (over runs) and `<metric>_ci95` (95% cluster
+  bootstrap over scenarios) for top-1, top-3 and MRR (D6). `make eval-all` now includes the
+  ablations, so the single test-split run carries them.
+- Live incidents are stored in Postgres, explained by a hosted LLM (Groq via an
+  OpenAI-compatible API) and alerted, with every LLM call and alert in the audit log (D28).
+- `GET /incidents/{id}` returns `summary_text` and `alerts`.
+- Grafana dashboard "InfraMind / Signals" (`testbed/obs/dashboards/`), loaded by `make obs`.
+- Live evaluation recording: `make eval-live [EVAL_SET=…] [SCENARIO=<id>]` injects each
+  scenario's fault on the kind testbed, confirms it took effect, reverts it, and writes one
+  compressed fixture per repeat (`evaluation/fixtures/<scenario>/r<k>/`).
+- Detector `pod_replaced` (D29): a pod-kill is now detected (a new pod for an established
+  service). Detector `call_error` (D30): failing client calls count against the
+  service they called.
+- Scenarios dev-11 (frontend bad-config rollout, the caller-bug check) and test-09
+  (pod-failure on productcatalogservice); first real recordings: dev-01, dev-02.
+- Kubernetes change watcher (D22): rollouts, ConfigMap/Secret changes and HPA rescales
+  are stored in a `change_events` table, readable at `GET /change-events`, and feed the
+  change-correlation term of the RCA ranking live and in replay (`changes.json` per fixture).
+- Metrics `inframind_graph_call_latency_seconds` and `inframind_call_errors_total`
+  (per `caller`, `callee`): call rate, latency and failing calls of each service-graph edge.
+- Grafana dashboard "InfraMind / Incidents" (incidents, root-cause ranking, evidence, LLM
+  summary, change events, alerts, service graph); "InfraMind / Signals" redesigned; the
+  chart's default dashboards are no longer installed.
+- Recordings: dev-03, dev-08, dev-09, dev-10, dev-11; test-01, test-03, test-06, test-07,
+  test-08, test-09 (r0).
+- Remote testbed host (D31): `make remote-on` runs every make target in a GitHub
+  Codespace (`.devcontainer/`); `make down` also stops it; `make codespace-ports`,
+  `codespace-logs`, `codespace-fetch`. CI publishes the image to
+  `ghcr.io/rifatbond007/inframind-core`; `make image-pull` uses it.
+- Final scored evaluation run (D6) in `evaluation/results/final/` and a pre-defence results
+  report (`paper/results-report.tex`) whose tables and charts are generated from it by
+  `paper/tools/gen_results.py`.
+
+### Fixed
+- `make eval-live` with `--dry-run` recorded instead of printing the plan; the baseline wait
+  counted signals from before a stack restart.
+- `pre-commit run --all-files` rejected the multi-document watcher RBAC manifest.
+- `make help` printed no targets (it read an undefined `$(MAKEFILE)`).
+- `make eval-live` recorded without traffic when Boutique's load generator was off (its
+  default), giving one-edge graphs (test-08, test-09 r0); it now refuses to inject unless the
+  baseline holds at least 100 traced calls. New `make loadgen-on|loadgen-off|loadgen-status`.
+- The LLM key named `LLM_API_KEY` in `.env.example` and Helm was never read.
+- The Docker image shipped no LLM prompt template.
+- Acknowledging/resolving an incident failed (`''::jsonb`), and resolved incidents could
+  not be read back (`closed_at` unset).
+- `make test-all` truncated the live incidents database.
+- Permanent false control-plane alerts on kind; ignored Chaos Mesh values; Loki gateway
+  rollout deadlock; browser console errors in the testbed UIs.
+- Scenario files used Sock Shop names and Chaos Mesh actions that do not exist; they now
+  match Online Boutique and are validated on load.
+- The RCA process only ever handled revision 1 of each incident (bus dedup keyed on the
+  incident id), so stored incidents never updated or resolved.
+- Stored LLM summaries could name a different root cause than the stored ranking; the
+  summary is refreshed when the top candidate changes and on resolve (D28 amendment).
+- Evaluation: every repeat replayed one fixture; the D7 baselines fell back to alphabetical
+  order and PageRank copied InfraMind; replay ranked over the ground-truth fault window;
+  earlier faults leaked into recording baselines; a refused fault was recorded as a fault.
+- Chaos Mesh ran with the docker runtime on a containerd node, so container-kill, stress
+  and network faults never injected (D2-Chaos-runtime applied; container-kill verified).
+- `make observe-fault` failed with the compose stack up (port 8080).
+
 ## [0.0.0] — 2026-10-05 — initial scaffold
 
 ### Added

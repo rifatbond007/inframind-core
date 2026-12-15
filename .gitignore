@@ -10,8 +10,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/                        # root only — setuptools build output (NOT scripts/lib/)
+/lib64/                      # root only — setuptools build output
 parts/
 sdist/
 var/
@@ -56,6 +56,21 @@ kubeconfig.*
 kind-*.log
 kind-*.kubeconfig
 .kube/
+# Testbed-specific (Slice 2 writes a kubeconfig under testbed/.kube/; never commit)
+testbed/.kube/
+# observe-fault run output (signals, timelines); regenerate, never commit
+testbed/.observe/
+testbed/.kind/
+testbed/.kind-bootstrap.log
+testbed/**/kubeconfig
+testbed/**/kubeconfig.*
+testbed/**/*.kubeconfig
+# Rendered chart outputs (slice 3+ — for `make obs` debug, not for commit)
+testbed/helm-values/rendered/
+testbed/helm-values/*.rendered.yaml
+# Helm/cluster temporary artifacts
+.helm/
+charts/*.tgz
 
 # --- editors / OS ---
 .vscode/
@@ -66,6 +81,8 @@ Thumbs.db
 # --- evaluation results (large / generated) ---
 evaluation/results/*
 !evaluation/results/.gitkeep
+# The single scored D6 run (make eval-all + make eval-soak): the paper's only number source.
+!evaluation/results/final/
 
 # --- paper build artifacts ---
 paper/build/
@@ -77,3 +94,14 @@ paper/build/
 *.out
 *.synctex.gz
 *.toc
+
+# --- editor / CLI session docs (not part of the project) ---
+/PUKU.md
+/AGENTS.md
+/CLAUDE.local.md
+
+# Runtime state of host-run workers (RCA graph snapshot: RCA_GRAPH_PATH default).
+data/
+
+# D31: remote-mode switch written by `make remote-on`
+.inframind-remote.mk

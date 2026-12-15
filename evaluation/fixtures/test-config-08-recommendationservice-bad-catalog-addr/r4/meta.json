@@ -1,0 +1,12 @@
+{
+  "scenario_id": "test-config-08-recommendationservice-bad-catalog-addr",
+  "seed": 2008,
+  "repeat": 4,
+  "onset_ts": "2026-12-06T12:25:14.977898+00:00",
+  "window_s": 360.0,
+  "recorded_at": "2026-12-06T12:32:12.728902+00:00",
+  "baseline_s": 600.0,
+  "recorded_live": true,
+  "changes_recorded": true,
+  "change_events": 6
+}
