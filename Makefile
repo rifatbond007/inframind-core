@@ -388,7 +388,7 @@ paper: ## build the paper artifact (not implemented yet — Phase P9)
 # testbed kubeconfig and the kind- context (PUKU.md hard rule).
 CHART_DIR ?= deploy/helm/inframind
 APP_NAMESPACE ?= inframind
-APP_TAG ?= 0.0.0
+APP_TAG ?= 0.1.0
 
 .PHONY: image
 image: ## build the local InfraMind image (inframind:dev) from the root Dockerfile

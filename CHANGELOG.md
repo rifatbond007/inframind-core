@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] — 2026-12-15 — prototype and evaluation (P0–P8)
+
 ### Added
 - Fault-free soak run (D6): `make eval-live-soak` records a 45-minute window with nothing
   injected (`evaluation/scenarios/soak/`), and `make eval-soak` scores it as false alarms
@@ -27,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scenario's fault on the kind testbed, confirms it took effect, reverts it, and writes one
   compressed fixture per repeat (`evaluation/fixtures/<scenario>/r<k>/`).
 - Detector `pod_replaced` (D29): a pod-kill is now detected (a new pod for an established
-  service). Detector `call_error` (D30, proposed): failing client calls count against the
+  service). Detector `call_error` (D30): failing client calls count against the
   service they called.
 - Scenarios dev-11 (frontend bad-config rollout, the caller-bug check) and test-09
   (pod-failure on productcatalogservice); first real recordings: dev-01, dev-02.
@@ -41,10 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   chart's default dashboards are no longer installed.
 - Recordings: dev-03, dev-08, dev-09, dev-10, dev-11; test-01, test-03, test-06, test-07,
   test-08, test-09 (r0).
-- Remote testbed host (D31, proposed): `make remote-on` runs every make target in a GitHub
+- Remote testbed host (D31): `make remote-on` runs every make target in a GitHub
   Codespace (`.devcontainer/`); `make down` also stops it; `make codespace-ports`,
   `codespace-logs`, `codespace-fetch`. CI publishes the image to
   `ghcr.io/rifatbond007/inframind-core`; `make image-pull` uses it.
+- Final scored evaluation run (D6) in `evaluation/results/final/` and a pre-defence results
+  report (`paper/results-report.tex`) whose tables and charts are generated from it by
+  `paper/tools/gen_results.py`.
 
 ### Fixed
 - `make eval-live` with `--dry-run` recorded instead of printing the plan; the baseline wait
