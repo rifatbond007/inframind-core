@@ -14,7 +14,7 @@ image:
   # Matches pyproject.toml's [project.urls] Homepage. `make up-app` builds this tag locally and
   # the chart pulls it into the kind cluster via `imagePullPolicy: IfNotPresent`.
   repository: ghcr.io/rifatbond007/inframind-core
-  tag: "0.0.0"
+  tag: "0.1.0"
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
