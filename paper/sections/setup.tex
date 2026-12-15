@@ -1,0 +1,99 @@
+% Experimental setup. Facts come from the testbed configuration, the scenario YAMLs,
+% src/inframind/evaluation/ (config.py, scoring.py, runner/replay.py) and
+% evaluation/results/final/PROVENANCE.md.
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{How InfraMind works}
+\label{sec:setup-system}
+
+Fig.~\ref{fig:pipeline} shows the path a fault takes through InfraMind. Collectors
+gather metrics, logs, traces and alerts from the cluster and turn them into one common
+stream of signals. Statistical detectors watch every service and raise anomalies, which
+are grouped into incidents. For each incident, the ranker starts at the services that
+show symptoms and walks the service call graph towards the services they depend on,
+because a failure travels from the service that breaks back to the services that call
+it. The candidate with the strongest evidence is ranked first. Only then does a
+language model write a short summary of that evidence for the operator; \key{it never
+chooses the root cause, so the diagnosis itself is deterministic and can be audited.}
+Every incident, ranking and summary is stored in PostgreSQL.
+
+\begin{figure*}[!t]
+  \centering
+  \input{figures/pipeline}
+  \caption{The InfraMind pipeline. The root cause is chosen by the graph walk in the
+  third stage; the language model in the fourth stage only explains it.}
+  \label{fig:pipeline}
+\end{figure*}
+
+\subsection{Testbed (virtual machine)}
+\label{sec:setup-testbed}
+
+All experiments run on a local Kubernetes cluster built with kind, with one control
+plane node and one worker node. The application under test is Online Boutique
+(v0.10.7), Google's demonstration online shop made of ten microservices and a Redis
+store, with its load generator sending traffic during every recording. Prometheus
+collects the metrics, Grafana Loki the logs, and Jaeger the distributed traces through
+OpenTelemetry. Four services (\texttt{adservice}, \texttt{cartservice},
+\texttt{shippingservice} and \texttt{emailservice}) produce no traces, so the call graph
+InfraMind sees is incomplete: faults in these services have to be found from metrics,
+logs and the failing calls of the services that use them. Faults are injected with
+Chaos Mesh, and misconfigurations by rolling out a Deployment with a broken setting.
+
+\subsection{Fault scenarios and protocol}
+\label{sec:setup-protocol}
+
+We use two separate sets of scenarios. The \emph{development} set (seven scenarios)
+was used while building and tuning InfraMind. The \emph{test} set (six scenarios) was
+\key{kept aside and scored exactly once, after every parameter had been frozen.} Together
+they cover four kinds of fault: killing a pod, making a pod fail, killing a container,
+and misconfiguring a service (an address that cannot be reached, or added latency).
+Each scenario breaks exactly one service, which is the true root cause, and is repeated
+five times.
+
+Every injection follows the same steps, shown in Fig.~\ref{fig:protocol}: ten minutes of
+normal operation as a baseline, the fault itself for three to five minutes, and a short
+recovery period. The recorder only injects when the baseline carries enough traced
+traffic, and it keeps a recording only after confirming that the fault really took
+effect. An injection is left out of scoring when the cluster was not quiet beforehand,
+that is, when an incident was already open or more than twenty anomalies came before
+the fault.
+
+\begin{figure}[!t]
+  \centering
+  \input{figures/protocol}
+  \caption{The steps of one injection. Each scenario repeats them five times.}
+  \label{fig:protocol}
+\end{figure}
+
+Each recording keeps the full signal stream, the observed call graph and the
+Kubernetes change events. It is then \emph{replayed} offline through the same
+detection, correlation and ranking code that runs live. Replay gives every method
+exactly the same input, and any result can be reproduced from its scenario and seed.
+
+\subsection{Baselines}
+\label{sec:setup-baselines}
+
+We compare InfraMind with five baselines. \emph{Raw Alertmanager} uses the standard
+alert rules that come with the Prometheus Operator, which is what an operator receives
+without InfraMind; it blames the service named most often in the alerts that fire.
+\emph{Random ranking} orders the services at random. \emph{Highest error rate} blames
+the service with the highest error rate in its metrics. \emph{Deepest erroring span}
+blames the service that owns the deepest failing span in the traces. \emph{PageRank}
+runs a personalised PageRank over the observed call graph, started from the anomaly
+scores of the services with symptoms, as in MicroRCA. We also run four ablations, each
+removing one part of InfraMind.
+
+\subsection{Metrics}
+\label{sec:setup-metrics}
+
+A fault counts as \emph{detected} when an incident opens within 120\,s of its start.
+For ranking we use the measures common in root cause analysis research: \emph{AC@1} and
+\emph{AC@3} are the shares of scored injections in which the faulty service is ranked
+first, or among the first three, and \emph{MRR} is the mean reciprocal rank of the
+faulty service. \emph{Detection latency} is the time from the start of the fault to the
+opening of the incident, taken from the timestamps of the signals themselves; a live
+deployment adds up to one 30\,s collection interval on top. False alarms are counted on
+a separate 45 minute recording of normal operation. For every measure we report the
+mean and standard deviation over the five runs, and a 95\% confidence interval from a
+cluster bootstrap that resamples whole scenarios (10{,}000 resamples, fixed seed).

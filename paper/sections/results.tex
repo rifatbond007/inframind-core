@@ -1,149 +1,136 @@
-% Results section. IEEE two-column, ~1 page.
-% Every number here appears in paper/tables/*.tex or evaluation/results/final/
-% (summary.json .aggregates, soak.json .aggregate). See results-claims.md for the
-% claim-to-source mapping (standard 12 §12.2).
-% Paths in \input are relative to paper/.
+% Results section. Every number appears in the generated tables (paper/tables/, built by
+% paper/tools/gen_results.py) or in evaluation/results/final/ (summary.json, soak.json,
+% the per-method CSVs). results-claims.md maps each claim to its source.
 \section{Results}
 \label{sec:results}
 
-We report root-cause ranking accuracy on the held-out \emph{test} split
-(Section~\ref{sec:results-main}), the contribution of each component through
-ablations (Section~\ref{sec:results-ablation}), per-scenario behaviour including
-the single failure case (Section~\ref{sec:results-perscenario}), and the
-development split together with the fault-free soak
-(Section~\ref{sec:results-dev}). All numbers come from the single scored
-evaluation pass in \texttt{evaluation/results/final/}; we never tuned against the
-test split (D6). Throughout, Top-1 is the fraction of scored repeats in which the
-injected service is ranked first, Top-3 the fraction in which it appears in the
-first three, and MRR the mean reciprocal rank. The call graph edges point
-\mbox{caller~$\rightarrow$~callee}; a fault propagates from the callee back to its
-callers, so the ranker starts at the symptom service and walks toward its callees
-(D2). The LLM only summarises the evidence bundle and never alters the ranking
-(D1); the \emph{No LLM} ablation below makes this concrete.
+This section answers four questions. How well does InfraMind find the faulty service
+compared with the baselines (Section~\ref{sec:results-main})? Which of its parts make
+the difference (Section~\ref{sec:results-ablation})? Where does it go wrong
+(Section~\ref{sec:results-perscenario})? And how often does it raise an alarm when
+nothing is broken (Section~\ref{sec:results-dev})? All test numbers come from one
+scoring pass, run after the system was frozen.
 
-\subsection{Overall accuracy vs.\ baselines}
+\subsection{Finding the faulty service}
 \label{sec:results-main}
 
-Table~\ref{tab:main-results} reports the test split: six scenarios, five repeats,
-$n=27$ scored repeats after excluding three repeats whose baseline window was dirty
-(test-03~r3, test-09~r2/r3). InfraMind reaches a Top-1 of
-$0.926 \pm 0.091$, Top-3 of $1.000$, and MRR of $0.963 \pm 0.046$, detecting every
-injected fault (detected rate $1.000$) at a median detection latency of
-$15.0$\,s. The best baseline on this split, the deepest-error span, reaches a
-Top-1 of $0.519 \pm 0.179$ and a detection rate of only $0.704$; the graph-walking
-PageRank baseline (MicroRCA-style) reaches Top-1 $0.222$ and MRR $0.531$, and the
-error-volume heuristics (highest-error service, random service) do worse still.
-Raw Alertmanager, running the standard kube-prometheus-stack rules rather than a
-strawman (D7), raised no alert for any injected fault within the detection window,
-so its detected rate is $0.000$ and it ranks nothing. The \texttt{llm\_only} D7
-baseline was not run in this scored pass because no LLM answers were recorded for
-it (PROVENANCE.md), so it is absent from the table; we do not estimate it.
+Table~\ref{tab:main-results} and Fig.~\ref{fig:top1} give the test results. \key{InfraMind
+detected every fault and ranked the faulty service first in 0.926 of the scored
+injections} ($\pm$0.091 across runs). \key{The faulty service was always among its first
+three candidates} (AC@3 of 1.000), its mean reciprocal rank was 0.963, and the median
+time to open an incident was 15.0\,s.
 
-InfraMind's advantage in point estimate is large, but the 95\% cluster-bootstrap
-CIs over only six test scenarios are wide (InfraMind Top-1 $[0.74, 1.00]$;
-deepest-error span $[0.18, 0.88]$) and partly overlap. We therefore report the
-ordering of the methods and do not claim statistical significance from six
-scenarios.
+The best baseline, deepest erroring span, ranked the right service first in 0.519 of
+the injections and returned a ranking in only 0.704 of them. It needs failing spans in
+the traces, and four of the ten services produce no traces at all. PageRank, which also
+uses the call graph, had the right service in its first three as often (0.704) but put
+it first in only 0.222 of the injections. The simple metric based methods did no
+better than chance: random ranking reached 0.111, and ranking by error rate never put
+the faulty service first. Whenever it gave an answer, it blamed a service that calls
+the faulty one, almost always \texttt{frontend}, where users first see the errors. Most
+striking of all, \key{the standard Alertmanager rules did not fire a single alert for any of
+the injected faults}, so an operator relying on them alone would never have been told.
+
+With only six test scenarios, the confidence intervals are wide (InfraMind
+[0.74, 1.00], deepest erroring span [0.18, 0.88]). InfraMind's interval lies fully above
+those of random ranking, PageRank and the error rate method, but it overlaps with that
+of the deepest span method. \key{We therefore read the results as a clear and consistent
+ordering of the methods, not as a statistically significant win over the strongest
+baseline.}
 
 \input{tables/main-results}
 
-\subsection{Ablations: what each component contributes}
+\begin{figure}[!t]
+  \centering
+  \input{figures/top1-by-method}
+  \caption{How often each method ranks the faulty service first (AC@1) on the test set.
+  Error bars show the 95\% confidence interval.}
+  \label{fig:top1}
+\end{figure}
+
+\subsection{Which parts matter}
 \label{sec:results-ablation}
 
-Table~\ref{tab:ablations} removes one component at a time on the test split.
-Removing the RCA graph is the largest drop: Top-1 falls from $0.926$ to
-$0.741 \pm 0.146$ and MRR from $0.963$ to $0.833$, so the dependency-graph walk is
-what distinguishes the injected service from the services that merely show
-symptoms. The \emph{No LLM} variant is identical to the full system on every
-repeat (Top-1 $0.926$, MRR $0.963$): consistent with D1, the LLM summarises
-evidence and never changes the ranking. The \emph{No correlation} variant is also
-identical on these numbers, but this is an artefact of replay rather than evidence
-that correlation is inert: the replay harness ranks all of a fixture's incidents
-together whether or not correlation is enabled, so it cannot measure what
-correlation actually buys (fewer incidents and fewer alerts per fault); that
-remains unmeasured here.
+Table~\ref{tab:ablations} and Fig.~\ref{fig:ablation} remove one part of InfraMind at a
+time. \key{Taking away the graph walk hurts the most: AC@1 falls from 0.926 to 0.741} and MRR
+from 0.963 to 0.833. Without the graph, the ranker can no longer tell the broken service
+apart from the callers that only suffer its symptoms. \key{The graph walk is the heart of
+the method.}
 
-The \emph{No change correlation} variant scores Top-1 $1.000$, \emph{above} the
-full system's $0.926$. This is an honest artefact, not an improvement. Test-09 was
-recorded immediately after test-08, and its 30-minute change window carried over
-test-08's recommendationservice rollouts (r0 holds 4 such changes, r1 holds 2, r4
-none). With change correlation on, those stale change events pulled
-recommendationservice ahead of the true root cause in exactly r0 and r1; with
-change correlation off, all three repeats rank the injected service first. We
-report this rather than suppress it; the fix is window hygiene between recordings,
-not a weight change (we did not retune, per D6).
+\key{Taking away the language model changes nothing, and that is intended.} The model only
+turns the evidence into a readable summary; it has no say in which service is blamed.
+Taking away incident correlation also leaves the ranking unchanged. Correlation exists
+to cut the number of incidents and alerts per fault, and offline replay ranks all
+incidents of a recording together, so its benefit does not show up in these numbers.
+
+Taking away change correlation \emph{raises} AC@1 to 1.000, which needs an explanation.
+The whole gain comes from the pod failure scenario on \texttt{productcatalogservice},
+which was recorded straight after the misconfiguration scenario on
+\texttt{recommendationservice}. In two of its three scored injections, the 30 minute
+window of recent changes still held the rollouts from that earlier scenario, and change
+correlation pointed InfraMind at \texttt{recommendationservice}. In the third injection
+no such rollouts were left, and InfraMind was right. \key{The drop is therefore caused by
+recording one scenario directly after another, not by a flaw in change correlation,}
+which is exactly what lets InfraMind catch misconfigurations. We report it as it is and
+did not tune anything on the test set.
 
 \input{tables/ablations}
 
-\subsection{Per-scenario behaviour and the failure case}
+\begin{figure}[!t]
+  \centering
+  \input{figures/ablation-chart}
+  \caption{AC@1 on the test set with one part of InfraMind removed. Red marks a loss,
+  yellow a gain, blue no change.}
+  \label{fig:ablation}
+\end{figure}
+
+\subsection{Scenario by scenario}
 \label{sec:results-perscenario}
 
-Table~\ref{tab:per-scenario} breaks the test split down by scenario. InfraMind is
-Top-1 correct on $25$ of $27$ scored repeats. Five of the six scenarios are
-perfect over their scored repeats, including configuration faults (cartservice bad
-Redis address, recommendationservice bad catalog address) and pod/container kills
-(checkoutservice, paymentservice, emailservice). The two misses are both in
-test-09 (productcatalogservice pod-failure), which has only $3$ scored repeats
-after exclusions and goes $1/3$: in the two missed repeats InfraMind ranked
-recommendationservice first. This is the same stale-change-window effect described
-above (r0/r1 carried test-08's rollouts), and it is why Top-1 on the full test
-split is $0.926$ rather than $1.000$. Every other scenario is $4/4$ or $5/5$, and
-Top-3 is $1.000$ across the whole split, so even in the failure case the true root
-cause is never pushed out of the top three.
+Table~\ref{tab:per-scenario} shows each test scenario. \key{InfraMind was right in 25 of the
+27 scored injections and had the faulty service in its first three every time.} Five of
+the six scenarios were solved without a single mistake: a pod kill, a pod failure, a
+container kill and two misconfigurations. Two of them, \texttt{emailservice} and
+\texttt{cartservice}, produce no traces; \key{InfraMind found them from their metrics, their
+logs and the failing calls of the services that use them.} Both mistakes come from the
+scenario affected by the leftover changes described above. The median time to detect
+ranged from 0.4\,s to 26.2\,s. It was shortest for \texttt{productcatalogservice}, which
+sits on the path of most user requests, so its failing calls show up almost at once.
 
 \input{tables/per-scenario}
 
-\subsection{Development split and fault-free soak}
+\subsection{Development set and false alarms}
 \label{sec:results-dev}
 
-Table~\ref{tab:dev-and-soak} reports the development split (seven scenarios,
-$n=28$ scored repeats; dev-09 contributes $2$ clean repeats) and the single
-fault-free soak window. On the dev split InfraMind reaches Top-1
-$0.714 \pm 0.099$ and MRR $0.857 \pm 0.049$, ahead of the deepest-error span
-baseline (Top-1 $0.643 \pm 0.213$, detected rate $0.893$) and well ahead of the
-No-RCA-graph ablation (Top-1 $0.393$). The dev CIs again overlap, so the dev gap
-over the deepest-error span baseline is small in point estimate and not
-statistically separated. Dev Top-1 ($0.714$) is lower than test Top-1 ($0.926$),
-which we attribute to scenario mix rather than generalisation: the dev scenarios
-dev-09/10/11 were recorded before the change watcher existed and carry no
-\texttt{changes.json} at all, so change correlation contributes no evidence on
-those fixtures.
+Table~\ref{tab:dev-and-soak}(a) gives the development set, \key{where the methods finish in
+the same order as on the test set.} InfraMind reached an AC@1 of 0.714 and an MRR of
+0.857, ahead of deepest erroring span (0.643) and PageRank (0.286), and removing the
+graph walk again cost a lot (0.393). Accuracy is lower than on the test set mainly
+because three development scenarios were recorded before InfraMind captured change
+events. For these, including a misconfiguration of \texttt{frontend}, it had no change
+evidence to work with.
 
-Over the $0.75$\,h ($45$-minute) fault-free soak window, InfraMind raised a single
-false alarm (on \texttt{frontend}), a rate of $1.333$ false alarms per hour, while
-raw Alertmanager fired no alert over the same window ($0.000$/h). This is one
-window, so the per-hour figure is an estimate from a single sample and should be
-read as such.
-
-Figure~\ref{fig:grafana-incidents} illustrates the Incidents dashboard during a
-separate \emph{demonstration} fault (a 180\,s pod-failure on
-productcatalogservice) and is shown only to convey the operator view; no number in
-this section comes from it.
+To count false alarms, we recorded 45 minutes of normal operation with no fault at all
+(Table~\ref{tab:dev-and-soak}(b)). InfraMind opened one incident, on \texttt{frontend},
+\key{which is 1.33 false alarms per hour.} Alertmanager stayed silent in the same window, but,
+as shown above, it also stayed silent during every real fault.
 
 \input{tables/dev-and-soak}
 
-\begin{figure}[t]
-  \centering
-  \includegraphics[width=\columnwidth]{figures/grafana-incidents-demo.png}
-  \caption{InfraMind Incidents dashboard during a \emph{demonstration} fault (a
-  180\,s pod-failure on productcatalogservice), 2026-12-07. This is an
-  illustration of the operator view, \textbf{not} a scored run; all reported
-  numbers come from \texttt{evaluation/results/final/}.}
-  \label{fig:grafana-incidents}
-\end{figure}
-
-\subsection{Threats to validity of these numbers}
+\subsection{Limitations}
 \label{sec:results-threats}
 
-Three threats bear directly on the figures above; the broader discussion appears
-in Section~\ref{sec:discussion}. First, \emph{sample size}: six test and seven dev
-scenarios with five repeats give wide, overlapping bootstrap CIs, so we report
-orderings and point estimates rather than significance. Second, \emph{recording
-conditions}: test-01/03/06/07 were recorded on a laptop and test-08/09 in a
-codespace, and test-09's change window was contaminated by test-08's rollouts
-(the source of the two misses and of the inflated No-change-correlation row); the
-dev fixtures dev-09/10/11 predate the change watcher. Third, \emph{replay
-coverage}: the replay harness cannot measure correlation's effect on incident and
-alert volume, and the \texttt{llm\_only} baseline was not scored, so two of the
-intended comparisons are absent rather than negative. The fault-free false-alarm
-rate rests on a single $45$-minute window.
+\emph{Sample size.} Six test and seven development scenarios, each run five times, give
+wide confidence intervals. The results show a clear order of methods, but not a
+significant margin over every baseline.
+\emph{Fault types.} Faults that stress the CPU, memory or network were prepared but
+have not yet been validated on the testbed, so they are not included. The faults we
+evaluate act on pods, containers and configuration.
+\emph{Recording conditions.} Two test scenarios were recorded on a different machine (a
+hosted development container) from the rest, though all runs of one scenario always
+share a machine. Recording one scenario straight after another left old changes in the
+window of one scenario.
+\emph{What was not measured.} Detection latency leaves out the 30\,s collection
+interval; replay cannot measure how many alerts correlation saves; the baseline that
+asks a language model alone was not run; and the false alarm rate rests on a single
+45 minute window.

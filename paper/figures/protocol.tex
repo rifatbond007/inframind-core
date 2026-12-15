@@ -1,0 +1,15 @@
+% Timeline of one injection (protocol from src/inframind/evaluation/config.py and the
+% scenario YAMLs; contains no results).
+\begin{tikzpicture}[font=\scriptsize]
+  \fill[cBase!85]  (0,0)   rectangle (3.9,0.62);
+  \fill[cFault!90] (3.9,0) rectangle (6.1,0.62);
+  \fill[cRecov!85] (6.1,0) rectangle (7.6,0.62);
+  \node[text=white, font=\scriptsize\bfseries] at (1.95,0.31) {Baseline, 10 min};
+  \node[text=white, font=\scriptsize\bfseries] at (5.0,0.31)  {Fault, 3 to 5 min};
+  \node[text=white, font=\scriptsize\bfseries] at (6.85,0.31) {Recovery};
+  \draw[-{Stealth}, black!60] (0,-0.12) -- (7.85,-0.12) node[right] {time};
+  \draw[black!70, line width=0.7pt] (3.9,-0.22) -- (3.9,0.74);
+  \node[below, align=center] at (3.9,-0.22) {fault starts};
+  \node[above, align=center, text=black!70] at (1.95,0.66) {enough traffic? cluster quiet?};
+  \node[above, align=center, text=black!70] at (5.0,0.66) {fault confirmed};
+\end{tikzpicture}
