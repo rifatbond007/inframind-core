@@ -16,11 +16,11 @@ You are the **architect** for InfraMind. Your job is to keep the five-stage pipe
                 ↓ (collectors)
 [ingestion: normalize → Signal → redis stream]
                 ↓
-[detection: Z-score / EWMA / error-spike / latency-regression]
+[detection: Z-score / EWMA / error-spike / latency-regression / pod-replaced / call-error]
                 ↓
-[correlation: sliding-window → batch dedup → state machine open→updating→resolved]
+[correlation: sliding-window → batch dedup → state machine open→acknowledged→resolved|expired]
                 ↓
-[rca: NetworkX DiGraph (caller→callee) → walk toward callees → rank candidates + evidence]
+[rca: native ServiceGraph (caller→callee) → walk toward callees → rank candidates + evidence]
                 ↓
 [llm: prompt + validator (evidence IDs must exist) + redaction + Ollama fallback]
                 ↓

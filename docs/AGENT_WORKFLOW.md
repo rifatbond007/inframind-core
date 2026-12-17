@@ -94,7 +94,7 @@ agent; `docs-writer` updates docs whenever a contract changes.
 | `correlation-engineer` | Moneem | `signal-schema` | P4b |
 | `rca-engineer` | Prome | `rca-scoring` | P5 |
 | `llm-explainer` | Rifat | `llm-evidence-explainer` | P5b |
-| `alerting-storage-engineer` | Prome (Rifat on `dev-rifat` from P6 onward) | `signal-schema` | P6 (alerting + storage + API) |
+| `alerting-storage-engineer` | Prome (Rifat on `dev-rifat` from P6 onward) | — (read [`06b-storage-and-alerting.md`](standards/06b-storage-and-alerting.md) directly) | P6 (alerting + storage + API) |
 | `devops-packager` | Rifat | `helm-packaging` | P8 |
 | `test-writer` | owner of the change | `python-standards` | every |
 | `code-reviewer` | reviewer | `commit-protocol`, `pr-protocol` | every PR |
@@ -128,7 +128,7 @@ Files: `.claude/agents/<category>/<name>.md`.
 | `add-collector` | [`04-add-collector.md`](standards/04-add-collector.md) |
 | `add-detector` | [`05-add-detector.md`](standards/05-add-detector.md) |
 | `rca-scoring` | [`06-rca-scoring.md`](standards/06-rca-scoring.md) |
-| `alerting-storage` | [`06b-storage-and-alerting.md`](standards/06b-storage-and-alerting.md) |
+| *(no skill)* | [`06b-storage-and-alerting.md`](standards/06b-storage-and-alerting.md) |
 | `llm-evidence-explainer` | [`07-llm-explainer.md`](standards/07-llm-explainer.md) |
 | `testbed-ops` | [`09-testbed-ops.md`](standards/09-testbed-ops.md) |
 | `fault-scenario`, `run-evaluation` | [`10-evaluation.md`](standards/10-evaluation.md) |
@@ -136,6 +136,8 @@ Files: `.claude/agents/<category>/<name>.md`.
 | `paper-writing`, `reference-verification`, `results-to-latex` | [`12-paper-writing.md`](standards/12-paper-writing.md) |
 
 Process skills (spec, plan, slice, test, review, simplify) are vendored from agent-skills; see [`.claude/skills/AGENT_SKILLS.md`](../.claude/skills/AGENT_SKILLS.md). They wrap the project skills above, which win on conflict. Typical order for a change: `spec-driven-development` -> `planning-and-task-breakdown` -> `incremental-implementation` + `test-driven-development` -> `code-review-and-quality`.
+
+**Two standards have no skill.** `.claude/skills/` holds 34 entries and every row above resolves to a real directory, but there is no skill for [`06c-correlation-contract.md`](standards/06c-correlation-contract.md) (correlation) and none for [`06b-storage-and-alerting.md`](standards/06b-storage-and-alerting.md) (alerting + storage + API). Read those two standards directly; the prose is the contract.
 
 ## 6. Branches inside the loop
 

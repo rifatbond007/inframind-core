@@ -30,7 +30,7 @@ Storage (PostgreSQL incidents + audit log).
 
 ## Locked design decisions (change only via docs/decision-tree.md change log + user approval)
 - D1. **RCA is deterministic.** The LLM only summarizes evidence. It never picks the root cause.
-- D2. Dependency graph is a NetworkX DiGraph with edges **caller -> callee**. Failures propagate callee -> caller, so RCA starts at the symptom service and walks **toward its callees**. Never say "upstream" without defining it.
+- D2. Dependency graph is the native `ServiceGraph` in `rca/graph.py` (no NetworkX) with edges **caller -> callee**. Failures propagate callee -> caller, so RCA starts at the symptom service and walks **toward its callees**. Never say "upstream" without defining it.
 - D3. Detection is statistical (Z-score, EWMA, percentile, error-rate spike). No deep learning training (out of scope).
 - D4. Baselines freeze while an incident is open (otherwise the fault becomes "normal").
 - D5. Test app: Online Boutique (or OpenTelemetry Demo). Not Sock Shop (weak tracing). Cluster: kind only.

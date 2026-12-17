@@ -86,7 +86,7 @@ between this file and the package metadata.
 ```yaml
 image:
   repository: ghcr.io/rifatbond007/inframind-core
-  tag: "0.0.0"
+  tag: "0.1.0"
   pullPolicy: IfNotPresent
 
 resources:
@@ -94,7 +94,7 @@ resources:
     cpu: 200m
     memory: 256Mi
   limits:
-    cpu: 1
+    cpu: "1"
     memory: 1Gi
 
 resourcesRca:                   # the RCA worker holds the in-memory ServiceGraph
@@ -102,7 +102,7 @@ resourcesRca:                   # the RCA worker holds the in-memory ServiceGrap
     cpu: 200m
     memory: 512Mi
   limits:
-    cpu: 1
+    cpu: "1"
     memory: 2Gi
 
 config:                         # rendered into the ConfigMap, consumed via envFrom
@@ -113,7 +113,7 @@ config:                         # rendered into the ConfigMap, consumed via envF
   JAEGER_URL: "http://jaeger-query:16686"
   ALERTMANAGER_WEBHOOK_URL: "http://inframind-api:8080/webhooks/alertmanager"
   METRICS_PORT: "9100"
-  INFRAMIND_RCA_GRAPH_PATH: "/app/data/service-graph.json"
+  INFRAMIND_RCA_GRAPH_PATH: "/app/data/service-graph.json"   # see the defect note below
   INFRAMIND_WATCH_NAMESPACES: "default"   # the testbed's Boutique; mirror in rbac.watchNamespaces
 
 secretRef:
@@ -129,7 +129,28 @@ rca:
     sizeLimit: 64Mi
 ```
 
+The block above is an excerpt: `values.yaml` also carries `nameOverride`, `fullnameOverride`,
+`imagePullSecrets`, the `LLM_PROVIDER` / `LLM_BASE_URL` / `LLM_MODEL` / `LLM_TIMEOUT_S` /
+`INFRAMIND_LLM_OLLAMA_FALLBACK` keys the `rca` process reads (D28), and the
+`serviceMonitor` / `podMonitor` toggles. Read the file, not this excerpt, before changing a
+default.
+
 Defaults are sane for a `kind` cluster. Production-scale values are out of scope (D8).
+
+### Known defect — `INFRAMIND_RCA_GRAPH_PATH` is inert
+
+The chart sets `config.INFRAMIND_RCA_GRAPH_PATH: "/app/data/service-graph.json"`, but
+`rca/worker.py` reads the **unprefixed** `RCA_GRAPH_PATH`
+(`os.environ.get("RCA_GRAPH_PATH", "data/service-graph.json")`), and so does `main.py`'s
+composition root. `docs/surface-map.md` and standard 13 both document the unprefixed name. So
+the chart's key never reaches the worker, and a `helm install` falls back to the relative
+default `data/service-graph.json` rather than the `emptyDir` the `rca` Deployment mounts at
+`/app/data`.
+
+This is a **defect, not drift**, and it is deliberately left in place by the docs pass: renaming
+the chart value would change the rendered Deployment env block and break the six-render Helm
+baseline, so it belongs in the defect pass with the other 17. Until then, pass the key the code
+reads — `--set config.RCA_GRAPH_PATH=/app/data/service-graph.json` — or accept the default.
 
 ## 11.4 The secret discipline
 
@@ -242,7 +263,7 @@ CI secrets, never from a committed file.
 - **Testbed bring-up:** `09-testbed-ops.md` in this set — `make up` includes the chart once
   InfraMind itself is Helm-packaged (P8). `make up-app` is the P8 entry point: it builds
   the image, loads it into kind, and installs the chart. `make up` is unchanged.
-- **Metrics:** `src/inframind/metrics.py` — the six families in section 11.12.
+- **Metrics:** `src/inframind/metrics.py` — the eight families in section 11.12.
 - **Dockerfile:** the repo-root `Dockerfile`. There is no `deploy/docker/` directory — one
   image serves every process, and the orchestrator picks the entrypoint via `command:`.
 
@@ -282,7 +303,7 @@ Three rules about the instrumentation:
   server on one port. Its `/metrics` body is **two concatenated blocks**: the
   dependency-free `inframind_up` / `inframind_uptime_seconds` head that P6's
   testbed already scrapes (byte-identical — an existing contract), then
-  `metrics.render_extra()` for the six families. `test_metrics_head_comes_before_the_pipeline_block`
+  `metrics.render_extra()` for the eight families. `test_metrics_head_comes_before_the_pipeline_block`
   pins the order.
 - **`PodMonitor` → every worker pod, port 9100.** `prometheus_client.start_http_server(9100)`
   runs in each worker's `amain` on a daemon thread, leaving the event loop

@@ -37,7 +37,7 @@ C4Context
     System_Ext(k8s, "Kubernetes (kind)", "Hosts SUT + observability + InfraMind")
     System_Ext(obs, "Observability stack", "Prometheus, Loki, Jaeger/OTel, Alertmanager")
     System_Ext(llm_api, "LLM provider", "OpenAI / Anthropic / Ollama (summary only)")
-    System_Ext(notify, "Notification sinks", "Slack, email, webhook")
+    System_Ext(notify, "Notification sinks", "Console, webhook (Slack and email are reserved names with no sink)")
 
     Rel(engineer, k8s, "Deploys, Chaos Mesh faults")
     Rel(k8s, obs, "Emits metrics, logs, traces, alerts")
@@ -62,7 +62,7 @@ C4Container
         Container(ing, "Ingestion", "Python", "Collectors → Signal")
         Container(det, "Detection", "Python", "Z-score, EWMA, spikes")
         Container(cor, "Correlation", "Python", "Window, dedup, state machine")
-        Container(rca, "RCA", "Python", "NetworkX graph, rank, evidence")
+        Container(rca, "RCA", "Python", "Native service graph, rank, evidence")
         Container(llm, "LLM explainer", "Python", "Prompt, validate, redact")
         Container(alt, "Alerting", "Python", "Route, dedup, payload")
         Container(api, "API", "FastAPI", "Webhooks, /incidents, health")
@@ -403,8 +403,13 @@ flowchart TB
 | Solid | Data path (pull, stream, SQL) |
 | Dashed | Control (Chaos injection, Alertmanager push) |
 
-**RBAC:** InfraMind `ServiceAccount`s — read-only `get/list/watch` on pods, logs, events,
-configmaps; no `exec`, no writes. Details: [`standards/11-helm-packaging.md`](standards/11-helm-packaging.md).
+**RBAC:** InfraMind `ServiceAccount`s — read-only `get/list/watch` on `pods`, `pods/log`,
+`events`, `configmaps`, `secrets`, `services`, `endpoints`; on `apps` for `deployments`,
+`statefulsets`, `daemonsets`, `replicasets`; and on `autoscaling` for
+`horizontalpodautoscalers`. No `exec`, no writes, no `ClusterRole`. `secrets` is D22's
+extension: the watcher records *that* a Secret changed, never its value (the watch is on
+`PartialObjectMetadata`, so `.data` never arrives). Details:
+[`standards/11-helm-packaging.md`](standards/11-helm-packaging.md) §11.5.
 
 ---
 
