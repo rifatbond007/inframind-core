@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `GET /incidents?since=` now takes a timezone-aware ISO 8601 timestamp; a naive one gives
+  422. It was sent to Postgres as a string, so every filtered call failed with 503.
+- `CHANGE_CORRELATION_PRE_WINDOW_S` (D22) now reaches both rankers; it was parsed and never
+  used. The default stays 1800 s, so evaluation results are unchanged.
+- `load_eval_params(env)` no longer reads `INFRAMIND_EVAL_SEED` from the process
+  environment when a mapping is given.
+
+### Changed
+- Behaviour-preserving refactor: shared validation (`common/validation.py`) and worker
+  lifecycle (`common/lifecycle.py`) helpers, detector freeze plumbing, and candidate
+  building shared by both rankers. Six unused symbols removed. Replay results are
+  byte-identical to v0.1.0.
+- The evaluation replay caches each trace once per run (dev eval about 2x faster).
+- 16 engineering-process skills vendored into `.claude/skills/` (MIT, agent-skills@109cdfc).
+
 ## [0.1.0] — 2026-12-15 — prototype and evaluation (P0–P8)
 
 ### Added
