@@ -18,18 +18,30 @@ src/inframind/evaluation/
 └── runner/
     ├── replay.py       NDJSON fixture → determinstic pipeline → ResultRow
     ├── live.py         records fixtures on kind-*: inject, revert, read the bus (10.2)
-    └── main.py         CLI: --set, --dry-run, --soak, --ablation, --allow-blocked
+    └── main.py         CLI: --set, --soak, --ablation, --no-baselines, --allow-blocked,
+                        --allow-overwrite, --live, --scenario, --dry-run (10.9)
 
 evaluation/
 ├── scenarios/
-│   ├── dev/            10 YAMLs (6 runnable + 4 blocked on D2-Chaos-runtime)
-│   └── test/           8 YAMLs (6 runnable + 2 blocked on D2-Chaos-runtime)
-├── fixtures/<scenario>/r<repeat>/   live recordings only (written by `make eval-live`)
-│   ├── signals.ndjson
+│   ├── dev/            11 YAMLs (7 runnable + 4 blocked on D2-Chaos-runtime)
+│   ├── test/           9 YAMLs (6 runnable + 3 blocked on D2-Chaos-runtime)
+│   └── soak/           1 YAML (fault-free window; never scored for accuracy)
+├── fixtures/<scenario>/r<repeat>/   live recordings, written by `make eval-live`
+│   ├── signals.ndjson.gz
 │   ├── graph.json
 │   └── meta.json
-└── results/phase7/     no numbers committed; README.md + .gitkeep only
+└── results/
+    ├── phase7/         the default `INFRAMIND_EVAL_RESULTS_DIR`; gitignored
+    └── final/          the single scored run, git-tracked — the paper's number source
 ```
+
+**The corpus is committed.** `evaluation/fixtures/` holds 17 scenario directories and 272
+tracked files: the 13 runnable scenarios' repeats, the soak window, and three directories that
+record *refusals* (`no-fault-dev-02-container-kill-refused`,
+`no-traffic-test-08-…`, `no-traffic-test-09-…`). `evaluation/results/final/` is the scored run
+(20 per-`(split, method)` CSVs + `summary.json` + `soak.json` + `README.md` + `PROVENANCE.md`);
+`.gitignore` blocks `evaluation/results/*` and re-admits only `.gitkeep` and `final/`. The
+`phase7/` default is where an ad-hoc run lands, and it is never committed.
 
 The DAG permits `evaluation` to import `common`, `correlation`, `detection`, `rca`, `llm`
 — never `alerting`, `storage`, or `api` (asserted by `tests/unit/test_module_dag.py`).
@@ -91,10 +103,11 @@ fault inside one showed 60-308. A config change is confirmed only when the updat
 are the only ones left (`rollout_state`): a new pod that never becomes Ready leaves the old
 one serving and the fault never reaches traffic.
 
-## 10.3 Scenarios — 18 YAMLs across the sacred split
+## 10.3 Scenarios — 21 YAMLs across the sacred split
 
-`evaluation/scenarios/dev/` (10 files, tuning) and `evaluation/scenarios/test/` (8 files,
-scored once). Each YAML:
+`evaluation/scenarios/dev/` (11 files, tuning) and `evaluation/scenarios/test/` (9 files,
+scored once), plus `evaluation/scenarios/soak/` (1 file, never scored for accuracy). Each
+YAML:
 
 ```yaml
 scenario_id: dev-podchaos-01-cartservice-pod-kill
@@ -173,16 +186,22 @@ you meant to run that never loaded is worse than a crash.
 | test-09 | pod-failure, productcatalogservice | PodChaos | runnable |
 
 No `(fault_type, target_service)` pair appears in both splits
-(`test_no_fault_appears_in_both_splits`). **13 of the 20 are runnable** (7 dev + 6 test). Since
+(`test_no_fault_appears_in_both_splits`). **13 of the 20 are runnable** (7 dev + 6 test), which
+is what `test_d6_has_at_least_twelve_runnable_scenarios` asserts (≥12 distinct runnable
+scenarios, no duplicate `(fault_type, target_service)` among them). The split counts are
+pinned too: 11 dev = 7 runnable + 4 blocked, 9 test = 6 runnable + 3 blocked
+(`test_dev_set_is_eleven_scenarios`, `test_test_set_is_nine_scenarios`). Since
 D2-Chaos-runtime (containerd runtime, 2026-11-16) `container-kill` injects (verified live) and
 dev-02 is runnable again; test-02 and the six Stress/NetworkChaos scenarios stay blocked until
 each is probed live. dev-11 (a bad frontend rollout, the live D30 caller-bug check) and test-09
 (`pod-failure` on productcatalogservice) were added while container-kill was refused.
 
-The blocked files carry `# block_status: d2_chaos_runtime_docker` and
-`status: blocked`. The runner **refuses** them by default (exit code 3, message in
-stderr). With `--allow-blocked`, the runner still runs but emits rows with
-`blocked=True` — never a fabricated accuracy.
+**Exactly 7 files carry the blocked marker** — dev-04/05/06/07 and test-02/04/05
+(`test_blocked_scenarios_all_carry_d2_chaos_runtime_docker` asserts `len(all_blocked) == 7`
+and that every one carries the same `block_reason`). Each carries
+`# block_status: d2_chaos_runtime_docker` and `status: blocked`. The runner **refuses** them by
+default (exit code 3, message in stderr). With `--allow-blocked`, the runner still runs but
+emits rows with `blocked=True` — never a fabricated accuracy.
 
 ## 10.4 ResultRow — the frozen result schema
 
@@ -312,21 +331,30 @@ one repeat; anything else is a load error.
 
 ## 10.7 EvalParams — environment
 
-`EvalParams` honours the `INFRAMIND_EVAL_*` prefix (uses `inframind.common.config.load_prefixed`):
+`EvalParams` honours the `INFRAMIND_EVAL_*` prefix (uses `inframind.common.config.load_prefixed`).
+Every field is reachable from the environment except `seed_override`, which `load_eval_params`
+maps explicitly from the shorter `INFRAMIND_EVAL_SEED`. `tests/unit/test_repo_metadata.py::test_eval_config_fields_are_all_documented_in_standard_10` keeps this table and the loader
+in step — a key documented here that the loader ignores is the same silent-default bug, one
+layer over.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `INFRAMIND_EVAL_SCENARIO_SET` | `dev` | `dev` or `test`. |
 | `INFRAMIND_EVAL_REPEATS` | 5 | D6: ≥5 runs per scenario. |
 | `INFRAMIND_EVAL_SEED` | unset | Overrides the scenario's seed; bit-reproducible. |
-| `INFRAMIND_EVAL_FIXTURE_DIR` | `evaluation/fixtures/` | NDJSON replay corpus. |
-| `INFRAMIND_EVAL_RESULTS_DIR` | `evaluation/results/phase7/` | Where numbers land. |
+| `INFRAMIND_EVAL_FIXTURE_DIR` | `evaluation/fixtures` | NDJSON replay corpus. |
+| `INFRAMIND_EVAL_RESULTS_DIR` | `evaluation/results/phase7` | Where numbers land. The scored run points this at `evaluation/results/final`. |
 | `INFRAMIND_EVAL_DETECT_WINDOW_S` | 120.0 | Grace period between fault onset and incident deadline. |
 | `INFRAMIND_EVAL_ALLOW_BLOCKED` | `false` | When `false`, a blocked scenario aborts the run. |
 | `INFRAMIND_EVAL_ALLOW_OVERWRITE` | `false` | When `false`, refuses to overwrite a results directory that has content. |
-| `INFRAMIND_EVAL_SETS` | `("dev", "test")` | The set names resolved by `--set all` (advanced; the CLI owns it). |
 | `INFRAMIND_EVAL_RUN_BASELINES` | `true` | Whether the runner reports six baseline rows in addition to `infra`. |
-| `INFRAMIND_EVAL_RUN_ABLATIONS` | `true` | Whether `--ablation` produces the four ablation rows. |
+| `INFRAMIND_EVAL_BASELINE_S` | 600.0 | Live recording only: seconds of pre-fault `stream:signals` history the fixture must carry (the detectors need 10 samples and Prometheus is polled every 30 s). |
+| `INFRAMIND_EVAL_BASELINE_MAX_GAP_S` | 120.0 | Live recording only: a gap longer than this between two `stream:signals` entries ends the baseline, so stale entries from before a stack restart never count. Four Prometheus polls. |
+| `INFRAMIND_EVAL_SETTLE_S` | 45.0 | Live recording only: extra seconds the recorder waits after the cooldown so the collectors publish the recovery. |
+| `INFRAMIND_EVAL_CHAOS_NAMESPACE` | `chaos-testing` | Live recording only: the namespace the Chaos Mesh CRs are created in. |
+| `INFRAMIND_EVAL_API_URL` | `http://localhost:8080` | Live recording only: the InfraMind API the recorder reads the K8s change log from (`GET /change-events`, D22), so a fixture carries the change events the live RCA ranked with. |
+| `INFRAMIND_EVAL_INJECT_TIMEOUT_S` | 180.0 | Live recording only: how long the recorder waits for proof the fault took effect (Chaos Mesh `AllInjected`, or a new Deployment generation) before it gives up. |
+| `INFRAMIND_EVAL_INJECT_POLL_S` | 2.0 | Live recording only: the poll interval for that proof. |
 | `INFRAMIND_EVAL_MIN_BASELINE_GRAPH_UPDATES` | 100 | Live recording only: the traced calls (`stream:graph-updates` entries) the baseline window must hold before a fault is injected; 0 disables. Boutique's load generator is off by default, so run `make loadgen-on` about 10 min before `make eval-live`. |
 
 ## 10.8 Makefile targets
@@ -352,17 +380,24 @@ and are run by a human against `kind-inframind` after `make up` and `make loadge
 ## 10.9 The `runner.main` CLI
 
 ```
-inframind.evaluation.runner.main [--set {dev|test|all}] [--dry-run]
-                                 [--repeat N] [--seed N]
-                                 [--fixture-dir PATH] [--results-dir PATH]
-                                 [--soak | --ablation]
+inframind.evaluation.runner.main [--set {dev|test|all}]
+                                 [--soak] [--ablation] [--no-baselines]
                                  [--allow-blocked] [--allow-overwrite]
-                                 [--live] [--scenario ID ...]
+                                 [--live] [--scenario ID ...] [--dry-run]
 ```
+
+**There are no `--repeat`, `--seed`, `--fixture-dir` or `--results-dir` flags.** `build_parser`
+(`runner/main.py`) declares exactly the ten above. Every knob those four names suggested is an
+`INFRAMIND_EVAL_*` env key instead (10.7): `INFRAMIND_EVAL_REPEATS`, `INFRAMIND_EVAL_SEED`,
+`INFRAMIND_EVAL_FIXTURE_DIR`, `INFRAMIND_EVAL_RESULTS_DIR`. That is also why every Makefile
+eval target is a bare `--set`/`--soak`/`--ablation` call — the overrides travel in the
+environment, as the Makefile comment says.
 
 `--live` records the missing `r<repeat>` fixtures of every selected runnable scenario and
 skips blocked ones (unless `--allow-blocked`); it writes no results. `--scenario` (repeatable)
-narrows any run to the named scenario ids.
+narrows any run to the named scenario ids. `--no-baselines` is the CLI twin of
+`INFRAMIND_EVAL_RUN_BASELINES=false` (`run_baselines=params.run_baselines and not args.no_baselines`).
+`--live` is deliberately wired to no Make target except `eval-live` / `eval-live-soak`.
 
 Exit codes:
 
@@ -381,14 +416,34 @@ and exits 0 without writing anything.
 
 ## 10.10 The results directory — the "no hand-written numbers" rule
 
-`report.write_all(rows, results_dir, *, params, allow_overwrite=False)` writes:
+`report.write_all(rows, results_dir, *, params, allow_overwrite=False)` writes into whatever
+`INFRAMIND_EVAL_RESULTS_DIR` points at (`evaluation/results/phase7` by default):
 
-- `evaluation/results/phase7/<scenario_set>_<method>.csv` — one row per run.
-- `evaluation/results/phase7/summary.json` — aggregates + `generated_at` + the
-  `(scenario_id, seed)` provenance of every input row + a `coverage` block + the
-  `EvalParams` echo.
-- `evaluation/results/phase7/README.md` — states plainly: *"these numbers were produced
-  by `make eval`; no number in this directory was written by hand."*
+- `<results_dir>/<scenario_set>_<method>.csv` — one row per run, 18 columns in the order
+  `report.CSV_COLUMNS` pins (`scenario_id`, `seed`, `repeat`, `method`, `method_kind`,
+  `detected`, `top1_correct`, `top3_correct`, `reciprocal_rank`, `rank`,
+  `detection_latency_s`, `false_positive`, `scenario_set`, `run_id`, `expected_root_cause`,
+  `predicted_root_cause`, `blocked`, `notes`). Keep it in sync with `ResultRow.as_csv_row`.
+- `<results_dir>/summary.json` — aggregates + `generated_at` + the `(scenario_id, seed)`
+  provenance of every input row + a `coverage` block + the `EvalParams` echo.
+- `<results_dir>/README.md` — states plainly: *"these numbers were produced by `make eval`;
+  no number in this directory was written by hand."*
+
+### Two directories, one tracked
+
+`phase7/` is the default target of an ad-hoc run and is **gitignored**.
+`evaluation/results/final/` is the **one scored run** and is **git-tracked on purpose** — it is
+the paper's number source and `paper/tools/gen_results.py` reads `RESULTS =
+evaluation/results/final` and nothing else. `.gitignore` blocks `evaluation/results/*` and
+re-admits only `.gitkeep` and `final/`.
+
+`final/` holds 24 files: 20 per-`(split, method)` CSVs (2 splits × 10 methods), `summary.json`,
+`soak.json`, a `README.md` and a `PROVENANCE.md`. The provenance file records the date
+(2026-12-07), the commit (`e3c7f48` on `dev-rifat`, clean tree), the exact commands, and the
+known limits that must be reported with the numbers. **Never hand-edit a file under `final/`** —
+re-run the harness instead, and expect the CSVs to differ only where the corpus changed. The
+whole config in `.pre-commit-config.yaml` carries a top-level `exclude: ^evaluation/results/final/`
+so no hook may rewrite the scored run's CSVs (they use `\r\n`, as Python's `csv` module does).
 
 ### The `coverage` block — the anti-misread guard
 
@@ -397,8 +452,8 @@ An aggregate is only meaningful against its denominator. `summary.json` therefor
 ```json
 "coverage": {
   "dev": {
-    "scenario_count": 2,
-    "scenarios": ["dev-podchaos-01-...", "dev-podchaos-03-..."],
+    "scenario_count": 7,
+    "scenarios": ["dev-config-10-...", "dev-podchaos-01-...", "..."],
     "methods": ["deepest_error_span", "highest_error_service", "infra", "..."],
     "blocked_scenarios": []
   }
@@ -413,54 +468,71 @@ scenarios, not 8 — `coverage` is what stops that being cited as the D6 matrix.
 `prepare_dir` raises `FileExistsError` on a non-empty directory unless
 `INFRAMIND_EVAL_ALLOW_OVERWRITE=1`. An evaluation run is a deliberate act.
 
-**No numbers are committed.** The directory ships with the README and a `.gitkeep`. P9's
-rule ("never invent a number") is enforced by the fact that a hand-written CSV would
-have no `run_id` provenance and the report test rejects one (see 10.11).
+**The rule is provenance, not absence.** P9's "never invent a number" is enforced by the fact
+that a hand-written CSV would have no `run_id` provenance and `report._validate_rows` rejects
+one before it reaches the directory (see 10.11) — not by shipping an empty directory. The
+numbers *are* committed, in `final/`, with the commands that produced them.
 
 ## 10.11 Tests
 
-**Unit** (`tests/unit/evaluation/`):
+**Unit** (`tests/unit/evaluation/`, 11 modules):
 
 - `test_scenarios.py` — every YAML parses into a `ScenarioSpec`; malformed specs raise;
   **dev and test `scenario_id` sets are disjoint**; `assert_disjoint(dev, test)` succeeds;
-  exactly 6 files carry the blocked marker.
+  the split counts are pinned (11 dev = 7+4, 9 test = 6+3); exactly **7** files carry the
+  blocked marker and all 7 carry the same reason; ≥12 runnable scenarios with no duplicate
+  `(fault_type, target_service)`.
 - `test_replay.py` — replay is deterministic (same fixture twice → identical ranking);
   NDJSON ts-ordering is enforced; the seed fixtures replay to top-1.
 - `test_scoring.py` — top-1 / top-3 / MRR / latency / FPR on hand-computed fixtures;
   `default_scorer` is the seam.
 - `test_baselines.py` — each of the six returns a valid ranking from a fixture; each
   refuses an empty service set.
+- `test_baseline_inputs.py` — the frozen `BaselineInput` the six baselines rank from.
+- `test_config.py` — `EvalParams` defaults and the `INFRAMIND_EVAL_*` overrides.
 - `test_ablations.py` — **`no-llm` produces byte-identical ranking** (the D1 invariant).
 - `test_report.py` — a results row without `run_id` provenance is rejected; overwrite is
   refused without the flag.
-- `test_module_dag.py` — `evaluation` does not import `storage`, `alerting`, or `api`.
+- `test_soak.py` — the fault-free window scores false alarms per hour, not accuracy.
+- `test_live.py` — the recorder with fakeredis, a fake kubectl and a fake clock (CR shape,
+  revert on interrupt, baseline wait, paging, `--live` CLI).
+- `test_module_dag.py` (in `tests/unit/`, not `tests/unit/evaluation/`) — `evaluation` does
+  not import `storage`, `alerting`, or `api`.
 
 **Integration** (`tests/integration/test_evaluation_replay.py`): the full replay path over
-the synthetic corpus in `tests/fixtures/eval/` with no cluster. `test_live.py` covers the
-recorder with fakeredis, a fake kubectl and a fake clock (CR shape, revert on interrupt,
-baseline wait, paging, `--live` CLI).
+the synthetic corpus in `tests/fixtures/eval/` with no cluster. The recorder itself is unit
+-covered by `test_live.py` above, not here.
 
 ## 10.12 Hard rules
 
 - **D6: ≥12 scenarios × 5 runs + fault-free soak.** Numbers in the paper come only from
-  this matrix.
+  this matrix. 13 of the 20 scenarios are runnable today (7 dev + 6 test).
 - **D6: dev/test split.** Never tune on test.
 - **D7: 6 baselines.** `BASELINE_NAMES` is a frozen tuple. Adding or removing one is a
   D-change.
-- **Never invent a number.** Every result is from `evaluation/results/phase7/`. The README
-  says so and the report test enforces it.
+- **Never invent a number.** Every result is from `evaluation/results/final/` — the one
+  scored run. `PROVENANCE.md` names the commands; `report._validate_rows` rejects a row with
+  no `run_id`, and no pre-commit hook may rewrite the CSVs.
 - **Every scenario has a `seed`.** No scenario without a seed. `seed_override` records
   the override; the row carries the actual seed used.
 - **Replays are signal-time-driven.** No `datetime.utcnow()` inside correlation; no wall
   clock inside `replay_run`.
 
-## 10.13 Out of scope for this PR
+## 10.13 What is and is not committed
 
-- **Recordings.** The recorder is implemented and unit-tested; no real fixture is
-  committed until a human runs `make eval-live` on the testbed.
-- **Committing any result numbers.** Nothing to report until a run happens. P9's
-  "never invent a number" is honoured by committing an empty directory.
-- **LaTeX / `results-to-latex`.** P9. P7 produces JSON and CSV; P9 renders tables.
+- **Recordings are committed.** 17 scenario directories / 272 tracked files under
+  `evaluation/fixtures/`, including three that record a *refusal*
+  (`no-fault-dev-02-container-kill-refused`, `no-traffic-test-08-…`, `no-traffic-test-09-…`)
+  rather than a fault. `signals.ndjson` is stored gzipped (`signals.ndjson.gz`, no name or
+  time in the header so equal data gives equal bytes), which is what keeps a repeat near
+  45 KiB instead of 600 KiB.
+- **The scored numbers are committed**, in `evaluation/results/final/` (10.10). An ad-hoc
+  `phase7/` run is not.
+- **The `llm_only` baseline has no rows.** Replay calls no LLM, so the row is skipped and
+  logged (`baseline_not_run`) until LLM answers are recorded per run. The paper must state
+  that the D7 set is five measured baselines plus one not run.
+- **LaTeX / `results-to-latex`.** P9. P7 produces JSON and CSV; `paper/tools/gen_results.py`
+  renders the tables and charts from `final/` alone.
 
 ## 10.14 Cross-reference
 

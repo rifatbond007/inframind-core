@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import os
 import sys
 from collections.abc import Callable, Sequence
 from datetime import timedelta
@@ -42,15 +41,16 @@ import asyncpg
 
 from inframind.alerting import AlertRouter, load_alerting_params
 from inframind.common.incident import Incident
+from inframind.common.lifecycle import stop_on_signals
 from inframind.common.logging import configure_logging, get_logger
 from inframind.common.time import utcnow
 from inframind.llm import LLMParams, LLMSummary, explain, load_llm_params
 from inframind.llm.validator import template_summary
-from inframind.metrics import start_http_server as metrics_start_http_server
+from inframind.metrics import start_worker_metrics
 from inframind.rca.change_correlation import ChangeEvent
 from inframind.rca.change_watcher import ChangeLog, build_change_watcher
 from inframind.rca.evidence import Candidate
-from inframind.rca.worker import IncidentAnalysis, run_worker, stop_on_signals
+from inframind.rca.worker import IncidentAnalysis, run_worker
 from inframind.storage import (
     StorageUnavailable,
     build_params,
@@ -197,7 +197,7 @@ async def amain() -> None:
     start; if it is not, the process exits non-zero and the supervisor restarts it.
     """
     configure_logging()
-    metrics_start_http_server(int(os.environ.get("METRICS_PORT", "9100")))
+    start_worker_metrics()
     stop = stop_on_signals()
 
     storage_params, dsn, scenario_id = build_params()

@@ -8,7 +8,6 @@ the pod name (`service_from_pod`). Request errors and latency come from Loki and
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,6 +20,7 @@ from redis.asyncio import Redis
 from inframind.common import stream_keys
 from inframind.common.bus import publish
 from inframind.common.exceptions import BusError
+from inframind.common.lifecycle import poll_until_stopped
 from inframind.common.logging import get_logger
 from inframind.common.signal import Severity, Signal, SignalType, Source, service_from_pod
 from inframind.common.time import utcnow
@@ -136,10 +136,7 @@ class PrometheusCollector:
     async def run(self, stop: asyncio.Event) -> None:
         """Poll until `stop` is set. Never raises on backend or bus failures."""
         log.info("collector_started", backend="prometheus", interval_s=self._interval_s)
-        while not stop.is_set():
-            await self.poll_once()
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=self._interval_s)
+        await poll_until_stopped(self.poll_once, stop, self._interval_s)
 
     async def _fetch(self, query: MetricQuery, now: datetime) -> list[dict[str, Any]]:
         end = now.timestamp()

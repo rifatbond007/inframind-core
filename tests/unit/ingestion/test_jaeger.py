@@ -394,3 +394,28 @@ def test_secrets_in_a_span_status_description_are_redacted() -> None:
     assert "abc123" not in sig.model_dump_json()
     assert "a@b.com" not in sig.model_dump_json()
     assert sig.attrs["status_description"].startswith("auth failed")
+
+
+async def test_an_unreadable_seen_set_skips_the_poll_and_keeps_the_window() -> None:
+    """`is_seen` failing (Redis down for reads) must neither publish nor advance the cursor."""
+
+    class SeenDown(FakeAsyncRedis):
+        down = True
+
+        async def exists(self, *args: Any, **kwargs: Any) -> Any:
+            from redis import exceptions
+
+            if self.down:
+                raise exceptions.ConnectionError("down")
+            return await super().exists(*args, **kwargs)
+
+    redis = SeenDown()
+    jaeger = FakeJaeger(["frontend"], {"frontend": [GOOD_TRACE]})
+    collector = make(jaeger, redis, state=CollectorState(redis, "jaeger"))
+    assert await collector.poll_once() == 0
+    assert await read_updates(redis) == []
+    redis.down = False
+    assert await collector.poll_once() > 0
+    assert len(await read_updates(redis)) == 1
+    starts = [int(r.url.params["start"]) for r in jaeger.trace_requests()]
+    assert starts[0] == starts[1]  # the failed poll did not move the window

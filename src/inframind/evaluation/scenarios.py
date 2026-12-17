@@ -22,7 +22,6 @@ refuses to score them unless `allow_blocked`, and when allowed it writes rows ma
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
@@ -264,19 +263,6 @@ def fixture_dir_for(spec: ScenarioSpec, params: EvalParams, repeat: int) -> Path
     only measure determinism and report a zero standard deviation.
     """
     return Path(params.fixture_dir) / spec.fixture_dirname / f"r{repeat}"
-
-
-def _debug_dump(spec: ScenarioSpec) -> str:
-    """Return a JSON line for the spec; used by `scripts/` debugging, not the pipeline."""
-    return json.dumps(
-        {
-            "scenario_id": spec.scenario_id,
-            "set": spec.set,
-            "fault_type": spec.fault_type,
-            "status": spec.status,
-        },
-        sort_keys=True,
-    )
 
 
 __all__ = [

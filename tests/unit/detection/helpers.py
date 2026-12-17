@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Signal, SignalType, Source
@@ -49,11 +48,6 @@ def feed(
         detector.update(metric_signal(v, start + k, service=service, metric=metric))
         for k, v in enumerate(values)
     ]
-
-
-def raw(**fields: Any) -> dict[str, Any]:
-    """Return fields unchanged (documents intent at call sites)."""
-    return fields
 
 
 def sec(seconds: float) -> datetime:

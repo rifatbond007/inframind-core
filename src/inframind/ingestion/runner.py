@@ -5,21 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import signal as os_signal
 from collections.abc import Callable
 from typing import Protocol
 
 import httpx
 from redis.asyncio import Redis
 
+from inframind.common.lifecycle import redis_url, stop_on_signals
 from inframind.common.logging import configure_logging
-from inframind.metrics import start_http_server
+from inframind.metrics import start_worker_metrics
 
 DEFAULT_INTERVAL_S = 30
-
-#: Port the worker's Prometheus endpoint binds (standard 11 §11.12). The chart's PodMonitor
-#: scrapes this; the api process uses 8080 and is scraped by the ServiceMonitor instead.
-METRICS_PORT = 9100
 
 
 class Collector(Protocol):
@@ -48,13 +44,10 @@ async def run_collector(
     """
     configure_logging()
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    start_http_server(int(os.environ.get("METRICS_PORT", str(METRICS_PORT))))
+    start_worker_metrics()
     if stop is None:
-        stop = asyncio.Event()
-        loop = asyncio.get_running_loop()
-        for sig in (os_signal.SIGINT, os_signal.SIGTERM):
-            loop.add_signal_handler(sig, stop.set)
-    redis = Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
+        stop = stop_on_signals()
+    redis = Redis.from_url(redis_url())
     interval_s = int(os.environ.get(interval_env, str(DEFAULT_INTERVAL_S)))
     base_url = os.environ.get(url_env, default_url)
     try:

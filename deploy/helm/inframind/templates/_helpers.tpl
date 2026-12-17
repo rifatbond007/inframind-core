@@ -77,3 +77,58 @@ strings and so is the kubelet.
 {{- define "inframind.image" -}}
 {{- printf "%s:%s" .Values.image.repository .Values.image.tag -}}
 {{- end -}}
+
+{{/*
+The read-only rule set both the release-namespace Role and every per-namespace Role carry.
+D22's change-correlation watcher needs to read the resource kinds below; nothing in InfraMind
+writes to the Kubernetes API or execs into a pod (standard 11 section 11.5). A Role that grows
+a `create`/`update`/`pods/exec` verb is a bug.
+
+`secrets` is read-only and used solely to observe *that* a Secret changed — the watcher
+records the metadata and never the value (standard 14, D9).
+*/}}
+{{- define "inframind.rbacRules" -}}
+- apiGroups: [""]
+  resources:
+    - pods
+    - pods/log
+    - events
+    - configmaps
+    - secrets
+    - services
+    - endpoints
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps"]
+  resources:
+    - deployments
+    - statefulsets
+    - daemonsets
+    - replicasets
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["autoscaling"]
+  resources:
+    - horizontalpodautoscalers
+  verbs: ["get", "list", "watch"]
+{{- end -}}
+
+{{/*
+The pod-scheduling tail every Deployment ends with. All four are optional, so an unset value
+renders nothing rather than an empty block.
+
+Each nested block is indented relative to the key above it, so the caller can `nindent` the
+whole helper to whatever column the pod spec sits at without the mapping drifting.
+*/}}
+{{- define "inframind.podScheduling" -}}
+{{- with .Values.nodeSelector }}
+nodeSelector:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .Values.tolerations }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .Values.affinity }}
+affinity:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}

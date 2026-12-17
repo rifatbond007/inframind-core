@@ -9,7 +9,7 @@ from typing import Protocol
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Signal, SignalType, Source
 
-from .config import MetricProfile
+from .config import MetricProfile, profile_for
 
 
 class Detector(Protocol):
@@ -51,6 +51,27 @@ class FrozenServices:
     def is_frozen(self, service: str) -> bool:
         """Return whether `service` is frozen."""
         return service in self._frozen
+
+
+class FreezeMixin:
+    """The D4 `freeze` / `unfreeze` / `is_frozen` trio, backed by the detector's `_frozen` set.
+
+    Freezing only stops a detector *learning*; it keeps scoring (D4, standard 05 §5.7).
+    """
+
+    _frozen: FrozenServices
+
+    def freeze(self, service: str, ts: datetime) -> None:
+        """Stop learning `service`'s baseline; scoring continues."""
+        self._frozen.freeze(service)
+
+    def unfreeze(self, service: str) -> None:
+        """Resume learning `service`'s baseline."""
+        self._frozen.unfreeze(service)
+
+    def is_frozen(self, service: str) -> bool:
+        """Return whether `service`'s baseline is frozen."""
+        return self._frozen.is_frozen(service)
 
 
 class LastSeen:
@@ -101,3 +122,26 @@ class CounterDeltas:
         if previous is None:
             return None
         return max(0.0, value - previous)
+
+
+def metric_sample(
+    signal: Signal, seen: LastSeen, counters: CounterDeltas
+) -> tuple[tuple[str, str], str, float] | None:
+    """Return `((service, metric), metric, value)` for a new Prometheus sample, else None.
+
+    None for a non-metric signal, a redelivered or older sample of the same series, and the
+    first sample of a counter (whose value is the per-sample increase, see `CounterDeltas`).
+    """
+    point = metric_point(signal)
+    if point is None:
+        return None
+    metric, value = point
+    key = (signal.service, metric)
+    if not seen.is_new(key, signal.ts):
+        return None
+    if profile_for(metric).counter:
+        delta = counters.delta(key, value)
+        if delta is None:
+            return None
+        value = delta
+    return key, metric, value

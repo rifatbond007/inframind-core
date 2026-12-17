@@ -17,14 +17,11 @@ the webhook: callers wire the sink with the configured URL string from
 
 from __future__ import annotations
 
-from typing import Literal
-
 import httpx
 
 from inframind.common.ids import new_ulid
 
-ChannelName = Literal["console", "webhook", "slack", "email"]
-SinkStatus = Literal["delivered", "queued", "failed"]
+from .types import SinkStatus
 
 
 async def send(
@@ -52,4 +49,4 @@ async def send(
     return alert_id, "queued"
 
 
-__all__ = ["ChannelName", "SinkStatus", "send"]
+__all__ = ["SinkStatus", "send"]

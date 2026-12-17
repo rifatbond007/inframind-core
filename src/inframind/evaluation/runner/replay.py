@@ -33,7 +33,7 @@ from typing import Any, Protocol
 from inframind.common.anomaly import Anomaly
 from inframind.common.exceptions import InfraMindError
 from inframind.common.incident import Incident
-from inframind.common.signal import Signal
+from inframind.common.signal import Signal, Source
 from inframind.correlation.config import CorrelationParams
 from inframind.correlation.tracker import IncidentTracker
 from inframind.detection.engine import DetectionEngine
@@ -66,41 +66,13 @@ class Scorer(Protocol):
     ) -> ResultRow: ...
 
 
-@dataclass(frozen=True, slots=True)
-class ReplayInputs:
-    """What `replay_run` needs from a fixture directory to reproduce a run."""
-
-    signals: list[Signal]
-    graph: ServiceGraph
-    onset_ts: datetime
-    window_s: float
-    fault_window: tuple[datetime, datetime]
-
-
-@dataclass(frozen=True, slots=True)
-class ReplayResult:
-    """What one fixture replay produced, plus what `scoring.py` needs to record a row."""
-
-    detected: bool
-    ranked: tuple[str, ...]
-    detection_latency_s: float | None
-    false_positive: bool
-    top_anomaly_ts: datetime | None = field(default=None, repr=False)
-
-    def as_tuple(self) -> tuple[bool, tuple[str, ...], float | None, bool, datetime | None]:
-        """Tuple form, for callers that want to destructure without naming fields."""
-        return (
-            self.detected,
-            self.ranked,
-            self.detection_latency_s,
-            self.false_positive,
-            self.top_anomaly_ts,
-        )
-
-
-#: A recording's signals: gzip-compressed (live recordings, committed) or plain (tests).
 #: The change events file a live recording writes (`runner/live.py`, D22).
 CHANGES_JSON = "changes.json"
+#: A recording's provenance (`FixtureMeta`: onset, window, `fault_injected`, `recorded_live`).
+META_JSON = "meta.json"
+#: The service-graph snapshot taken at the end of a recording.
+GRAPH_JSON = "graph.json"
+#: A recording's signals: gzip-compressed (live recordings, committed) or plain (tests).
 
 SIGNALS_GZ = "signals.ndjson.gz"
 SIGNALS_PLAIN = "signals.ndjson"
@@ -110,6 +82,12 @@ def signals_file(fixture_dir: Path) -> Path:
     """The signals file of `fixture_dir`: the `.gz` one if present, else the plain one."""
     compressed = fixture_dir / SIGNALS_GZ
     return compressed if compressed.exists() else fixture_dir / SIGNALS_PLAIN
+
+
+def raw_meta(fixture_dir: Path) -> dict[str, Any]:
+    """`meta.json` of `fixture_dir` as a plain dict; empty when the fixture has none."""
+    path = fixture_dir / META_JSON
+    return json.loads(path.read_text()) if path.exists() else {}
 
 
 def has_signals(fixture_dir: Path) -> bool:
@@ -148,7 +126,7 @@ def replay_signals(path: Path) -> list[Signal]:
 
     for prev, curr in itertools.pairwise(signals):
         if curr.ts < prev.ts:
-            raise ReplayError(f"{path}: ts not monotone (line {line_no}: {prev.ts} > {curr.ts})")
+            raise ReplayError(f"{path}: ts not monotone ({prev.ts} > {curr.ts})")
     return signals
 
 
@@ -254,9 +232,9 @@ def replay_trace(
     """Run detection and correlation over one fixture, exactly as the live worker does."""
     correlation_params = correlation_params or CorrelationParams()
     signals = replay_signals(signals_file(fixture_dir))
-    graph = load_graph_snapshot(fixture_dir / "graph.json")
+    graph = load_graph_snapshot(fixture_dir / GRAPH_JSON)
     window_s = float(params.detect_window_s)
-    meta_path = fixture_dir / "meta.json"
+    meta_path = fixture_dir / META_JSON
     if meta_path.exists():
         from ..schema import FixtureMeta
 
@@ -287,6 +265,35 @@ def replay_trace(
     )
 
 
+class TraceCache:
+    """Memoises `replay_trace` across the runs of one fixture repeat.
+
+    The dirty-baseline check, the infra row, the ablations and the baselines all replay the
+    same fixture; with equal inputs (the fixture, `detect_window_s` and the correlation
+    params) the trace is equal, and nothing downstream mutates it. Scope one cache to one
+    fixture repeat so a re-recorded fixture is never served stale.
+    """
+
+    def __init__(self) -> None:
+        self._traces: dict[tuple[Path, float, CorrelationParams], ReplayTrace] = {}
+
+    def get(
+        self,
+        fixture_dir: Path,
+        *,
+        params: EvalParams,
+        correlation_params: CorrelationParams | None = None,
+    ) -> ReplayTrace:
+        """Return `replay_trace(fixture_dir, ...)`, computing it once per distinct input."""
+        correlation_params = correlation_params or CorrelationParams()
+        key = (Path(fixture_dir), float(params.detect_window_s), correlation_params)
+        if key not in self._traces:
+            self._traces[key] = replay_trace(
+                fixture_dir, params=params, correlation_params=correlation_params
+            )
+        return self._traces[key]
+
+
 def detect_incidents(
     signals: Sequence[Signal], correlation_params: CorrelationParams
 ) -> list[Incident]:
@@ -305,7 +312,7 @@ def detect_incidents(
         # Mirror the worker's handle(): drive the tracker tick per signal.
         incidents.extend(tracker.tick(signal.ts))
         # Mirror the "attach_signal" path so Alertmanager signals are seen by the tracker.
-        if signal.source.value == "alertmanager":
+        if signal.source is Source.ALERTMANAGER:
             tracker.attach_signal(signal)
     return incidents
 
@@ -339,16 +346,22 @@ def replay_run(
     params: EvalParams,
     rca_params: RCAParams | None = None,
     correlation_params: CorrelationParams | None = None,
-    on_llm_summary: OnLLMSummary | None = None,
+    traces: TraceCache | None = None,
 ) -> ResultRow:
     """Replay one fixture through detection → correlation → ranking, return a scored row.
 
     The pipeline is built from the SAME detector / tracker / ranker modules a live run uses;
     replays are not stubs. Detection runs in-process, correlation in-process, ranking
-    in-process. The bus is never touched.
+    in-process. The bus is never touched. `traces` shares one replay across a fixture's runs.
+
+    D1: the ranking never consults the LLM, so there is no summary stage to call here. The
+    `no-llm` ablation is the executable form of that invariant — it reuses this function
+    unchanged and the runner asserts its ranking equals `infra`'s.
     """
     rca_params = rca_params or RCAParams()
-    trace = replay_trace(fixture_dir, params=params, correlation_params=correlation_params)
+    trace = (traces or TraceCache()).get(
+        fixture_dir, params=params, correlation_params=correlation_params
+    )
     incidents = trace.incidents
 
     detected = bool(incidents)
@@ -369,28 +382,14 @@ def replay_run(
             params=rca_params,
         )
         ranked_services = tuple(c.service for c in ranked_candidates)
-
-        # D1 invariant check: ranking must not depend on the LLM. The no-llm ablation
-        # exercises this by *skipping* `explain`; here we only call it on demand.
-        if on_llm_summary is not None:
-            try:
-                summary, _provenance = on_llm_summary(
-                    incidents[0],
-                    ranked_candidates,
-                    scenario_id=spec.scenario_id,
-                )
-                # If a future ranking depended on `summary`, that is a D1 violation caught
-                # by the no-llm ablation. The harness never uses the summary for ranking.
-                _ = summary
-            except Exception:
-                pass
     else:
         ranked_services = ()
 
     # False-positive: a fault-free scenario (no `expected_root_cause`) should not open one.
+    # Only a soak spec has an empty label, and soak windows are scored by `soak.py`, never
+    # here — so for a fault replay this is always False. The D6 false-alarm rate comes from
+    # `soak.json`, not from this column.
     false_positive = bool(incidents) and not spec.expected_root_cause
-    # ... and the no-llm invariant: the LLM cannot change detection or ranking.
-    # The scorer is the seam that enforces this for baselines and ablations.
 
     return scorer(
         spec,
@@ -435,21 +434,9 @@ def _derive_onset(signals: Sequence[Signal]) -> datetime:
     Falls back to the first signal's `ts` if nothing looks like an alert.
     """
     for signal in signals:
-        if signal.source.value == "alertmanager":
+        if signal.source is Source.ALERTMANAGER:
             return signal.ts
     return signals[0].ts if signals else datetime.now(UTC)
-
-
-class OnLLMSummary(Protocol):
-    """Anything with the same signature as `inframind.llm.explain`."""
-
-    def __call__(
-        self,
-        incident: Incident,
-        candidates: Sequence[Any],
-        *,
-        scenario_id: str,
-    ) -> tuple[Any, Any]: ...
 
 
 class ReplayError(InfraMindError):
@@ -468,12 +455,10 @@ def make_run_id(*, spec: ScenarioSpec, seed: int, repeat: int, method: str) -> s
 __all__ = [
     "PRE_FAULT_ANOMALY_LIMIT",
     "SIGNALS_GZ",
-    "OnLLMSummary",
     "ReplayError",
-    "ReplayInputs",
-    "ReplayResult",
     "ReplayTrace",
     "Scorer",
+    "TraceCache",
     "baseline_problem",
     "compute_fault_window",
     "detect_incidents",

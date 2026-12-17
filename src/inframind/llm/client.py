@@ -11,7 +11,8 @@ redaction would still call the adapter over redacted text).
 
 Provider selection:
 
-* ``OPENAI`` — calls the OpenAI API. Requires ``OPENAI_API_KEY``. ``temperature=0``.
+* ``OPENAI`` — calls an OpenAI-compatible API (``LLM_BASE_URL``). Needs a key: the pipeline
+  reads ``LLM_API_KEY``, then ``OPENAI_API_KEY`` (`config.llm_api_key`). ``temperature=0``.
 * ``OLLAMA`` — calls a local Ollama endpoint. No API key. ``temperature=0``.
 
 The fallback path (standard 07.6) is implemented in `pipeline.py`. This module is
@@ -22,6 +23,7 @@ adapter, so unit tests that mock the adapter do not require ``openai`` to be ins
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from typing import Protocol
 
@@ -68,6 +70,13 @@ class OpenAIClient:
         self.model = params.openai_model
 
     def summarise(self, prompt: str) -> str:
+        """Return the model's raw reply for `prompt` (``temperature=0``).
+
+        Raises:
+            LLMAuthenticationError: no key, or the API rejected it.
+            LLMNetworkError: the API could not be reached or returned an error.
+            LLMError: the API answered with no choices.
+        """
         if not self._api_key:
             raise LLMAuthenticationError("OPENAI_API_KEY is empty; refusing to call OpenAI")
         try:
@@ -108,6 +117,13 @@ class OllamaClient:
         self.model = params.ollama_model
 
     def summarise(self, prompt: str) -> str:
+        """Return the local Ollama model's raw reply for `prompt` (``temperature=0``).
+
+        Raises:
+            LLMAuthenticationError: Ollama refused the request (401/403).
+            LLMNetworkError: Ollama could not be reached, or answered 5xx or non-JSON.
+            LLMError: any other error status, or an empty reply.
+        """
         url = f"{self._params.ollama_base_url.rstrip('/')}/api/chat"
         payload = {
             "model": self.model,
@@ -143,10 +159,9 @@ class OllamaClient:
 def build_client(params: LLMParams, env: dict[str, str] | None = None) -> LLMClient:
     """Return the right adapter for `params.provider`.
 
-    `env` lets tests inject an env mapping; defaults to ``os.environ``.
+    `env` lets tests inject an env mapping; defaults to ``os.environ``. It reads only
+    ``OPENAI_API_KEY``; the pipeline resolves the key with `config.llm_api_key` instead.
     """
-    import os
-
     source = os.environ if env is None else env
     if params.provider == "OPENAI":
         api_key = source.get("OPENAI_API_KEY", "").strip()

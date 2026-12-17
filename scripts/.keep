@@ -5,7 +5,6 @@
 # package, the Helm chart, and the testbed manifests.
 #
 # Real scripts in this directory:
-#   - lib/log.sh           (sourced helper, see slice 1 of P1)
-#   - check_imports.py     (D24 hook, lands in slice 5 of P1)
-#   - check_commit_message.py (D24 hook, lands in slice 5 of P1)
-#   - check_progress.py    (D24 hook, lands in slice 5 of P1)
+#   - lib/log.sh    (sourced logging helper used by testbed/ and codespace.sh)
+#   - codespace.sh  (create/stop/delete a GitHub codespace)
+#   - codespace.mk, remote.mk (make includes)

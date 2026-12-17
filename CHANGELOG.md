@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `GET /incidents?since=` now takes a timezone-aware ISO 8601 timestamp; a naive one gives
+  422. It was sent to Postgres as a string, so every filtered call failed with 503.
+- `CHANGE_CORRELATION_PRE_WINDOW_S` (D22) now reaches both rankers; it was parsed and never
+  used. The default stays 1800 s, so evaluation results are unchanged.
+- `load_eval_params(env)` no longer reads `INFRAMIND_EVAL_SEED` from the process
+  environment when a mapping is given.
+
+### Changed
+- Behaviour-preserving refactor: shared validation (`common/validation.py`) and worker
+  lifecycle (`common/lifecycle.py`) helpers, detector freeze plumbing, and candidate
+  building shared by both rankers. Six unused symbols removed. Replay results are
+  byte-identical to v0.1.0.
+- Second cleanup pass over every module: dead code removed (three exception classes,
+  `metrics.content_type`, `detection.config.cooldown_s`, `llm.config.max_retries`,
+  `rca.config.max_samples`, two write-only/unused symbols, the api's `alerting_router`
+  hook and `deps.get_router`), the two byte-identical bus publishers folded into one
+  helper, `storage.get_incident` split into four named row builders, the api's
+  `ack`/`resolve` routes folded into one `_transition`, and
+  `evaluation.runner.main._run_set` split so no function exceeds ruff's C901 limit.
+  Replay results are byte-identical to the pre-refactor baseline.
+- Helm chart: the RBAC rules shared by both Roles and the pod-scheduling tail shared by
+  all four Deployments moved into `inframind.rbacRules` / `inframind.podScheduling`.
+  Six `helm template` renders across value combinations are byte-identical.
+- Stale comments corrected where the code had moved on: `testbed/chaos/*.yaml` headers
+  now describe what `smoke.sh` actually asserts, `smoke.sh` and standard 09 no longer
+  claim the Loki gateway lacks `/ready`, `scripts/.keep` lists the real scripts, and
+  `scripts/lib/log.sh` names its real consumers.
+- Evaluation-package cleanup, behaviour-preserving: `ReplayInputs`, `ReplayResult`,
+  `OnLLMSummary` and `live.list_blocked_reasons` removed (zero callers),
+  `replay_run(on_llm_summary=...)` and its swallow-everything branch gone, `_run_one`'s
+  never-passed `method` parameter dropped, the four lazy `fixture_dir_for` imports hoisted,
+  `scoring.method_kind_of` (an identity map) replaced by the group key's own value,
+  `report.write_summary_json` split so its warning logic is one named function, and the
+  unread `EvalParams.sets` / `run_ablations` / `extra` fields removed. Those three were
+  also mis-cast by `load_prefixed` — `INFRAMIND_EVAL_SETS=dev,test` produced
+  `('d','e','v',',','t','e','s','t')` and `INFRAMIND_EVAL_EXTRA=a=b` raised — and standard
+  10 documented two of them as working knobs. `replay_run`'s `false_positive` and the
+  `ResultRow.notes` column are now documented as what they are (always `False` / never
+  written for a fault replay). Replay CSVs are byte-identical.
+- The evaluation replay caches each trace once per run (dev eval about 2x faster).
+- 16 engineering-process skills vendored into `.claude/skills/` (MIT, agent-skills@109cdfc).
+
 ## [0.1.0] — 2026-12-15 — prototype and evaluation (P0–P8)
 
 ### Added

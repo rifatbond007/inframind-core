@@ -15,7 +15,7 @@ sibling database, `<name>_test` on the same server, created on first use.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 import asyncpg
@@ -228,6 +228,16 @@ async def test_list_filters_by_service(pool: asyncpg.Pool) -> None:
 
     items, _ = await list_incidents(pool, service="cartservice")
     assert [i.id for i in items] == ["inc_cart"]
+
+
+async def test_list_filters_by_since(pool: asyncpg.Pool) -> None:
+    """`since` keeps incidents opened at or after it (the `GET /incidents?since=` filter)."""
+    await write_incident(pool, _incident("inc_old", opened_at=T0, updated_at=T0), [])
+    later = T0 + timedelta(hours=1)
+    await write_incident(pool, _incident("inc_new", opened_at=later, updated_at=later), [])
+
+    items, _ = await list_incidents(pool, since=T0 + timedelta(minutes=30))
+    assert [i.id for i in items] == ["inc_new"]
 
 
 async def test_record_audit_appends(pool: asyncpg.Pool) -> None:

@@ -1,9 +1,8 @@
 """Detector parameters, per-metric noise profiles, and their environment overrides.
 
 Tunables follow standard 05 §5.9: `INFRAMIND_DETECTION_<DETECTOR>_<PARAM>`. The baseline freeze
-lease keeps its documented key `BASELINE_FREEZE_WINDOW` (surface-map); the incident cooldown
-is `INFRAMIND_CORRELATION_COOLDOWN_S`. Defaults come from the P4 design; they are starting
-values, tuned on the dev split in P7 (D6) and never on the test split.
+lease keeps its documented key `BASELINE_FREEZE_WINDOW` (surface-map). Defaults come from the P4
+design; they are starting values, tuned on the dev split in P7 (D6) and never on the test split.
 """
 
 from __future__ import annotations
@@ -16,9 +15,9 @@ from inframind.common.config import _seconds, load_prefixed
 
 T = TypeVar("T")
 
-# `load_prefixed`, `_cast` and `_seconds` now live in `common/config.py` so the `rca` layer can
-# use them without importing `detection` (module DAG). They are re-exported here because the
-# detection tests and the repo-metadata test import them from this module.
+# `load_prefixed` and `_seconds` live in `common/config.py` so the `rca` layer can use them
+# without importing `detection` (module DAG). They are re-exported here because the detection
+# tests and the repo-metadata test import them from this module.
 
 
 @dataclass(frozen=True)
@@ -113,8 +112,3 @@ def load_params(cls: type[T], detector: str, env: Mapping[str, str] | None = Non
 def freeze_window_s(env: Mapping[str, str] | None = None) -> float:
     """Return the baseline freeze lease in seconds (`BASELINE_FREEZE_WINDOW`, default 300)."""
     return _seconds("BASELINE_FREEZE_WINDOW", 300.0, env)
-
-
-def cooldown_s(env: Mapping[str, str] | None = None) -> float:
-    """Return the quiet time before an incident resolves (`INFRAMIND_CORRELATION_COOLDOWN_S`)."""
-    return _seconds("INFRAMIND_CORRELATION_COOLDOWN_S", 120.0, env)
