@@ -43,7 +43,6 @@ from .evidence import (
     scored_candidate,
 )
 from .graph import ServiceGraph
-from .traversal import Candidate as WalkCandidate
 from .traversal import walk_toward_callees
 
 
@@ -98,7 +97,7 @@ def rank_candidates(
     """
     params = params or RCAParams()
     limit = top_k if top_k is not None else params.top_k
-    opened_at, _closed_at = window
+    opened_at, _ = window
     _started = time.perf_counter()
 
     grouped_anomalies = anomalies_by_service(anomalies)
@@ -133,7 +132,7 @@ def rank_candidates(
 
         # Downweight by graph confidence so a cold-start (zero-confidence) topology cannot
         # dominate the ranking on structure alone (standard 13.2).
-        confidence = _graph_confidence(graph, paths[service], observed)
+        confidence = _path_confidence(graph, paths[service], observed)
 
         raw_score = (
             params.w_anomaly_severity * severity_term
@@ -160,7 +159,7 @@ def rank_candidates(
     return scored[:limit]
 
 
-def _graph_confidence(
+def _path_confidence(
     graph: ServiceGraph,
     path: Sequence[str],
     observed: Mapping[str, frozenset[str]] | None = None,
@@ -200,7 +199,6 @@ def observed_call_edges(anomalies: Sequence[Anomaly]) -> dict[str, frozenset[str
 __all__ = [
     "Candidate",
     "RCAParams",
-    "WalkCandidate",
     "anomaly_severity",
     "observed_call_edges",
     "rank_candidates",

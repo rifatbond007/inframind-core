@@ -33,7 +33,6 @@ class RCAParams:
     min_observations: int = 3
     decay_half_life_s: float = 300.0
     snapshot_interval_s: float = 60.0
-    max_samples: int = 100
     low_confidence_multiplier: float = 0.1
 
     # Change correlation `w4` (standard 14.7): how far before `opened_at` a change still counts.

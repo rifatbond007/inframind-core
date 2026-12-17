@@ -20,20 +20,19 @@ imports FastAPI** (standard 01 §1.3, enforced by `tests/unit/test_module_dag.py
 
 ## Boot order
 
-`create_app(redis, *, webhook_secret, postgres_pool=None, alerting_router=None)` is the
-factory the test suite uses. `postgres_pool=None` is the right default for the P3 webhook
-tests that pre-date storage; the resulting app returns 503 from `/readyz` and every
-incident route, but the webhook tests stay green. Production calls `_serve()` in
-`app.main()` which opens the pool and runs `init_schema` before serving. It passes no
-`AlertRouter`: alerts are dispatched by `inframind.main` in the `rca` process (D28); this
-process only reads them back.
+`create_app(redis, *, webhook_secret, postgres_pool=None)` is the factory the test suite
+uses. `postgres_pool=None` is the right default for the P3 webhook tests that pre-date
+storage; the resulting app returns 503 from `/readyz` and every incident route, but the
+webhook tests stay green. Production calls `_serve()` in `app.main()` which opens the pool
+and runs `init_schema` before serving. No alerting router is wired: alerts are dispatched
+by `inframind.main` in the `rca` process (D28); this process only reads them back.
 
 ## Files
 
 | File | What it holds |
 |---|---|
 | `app.py` | `create_app`, `/healthz`, `/readyz`, `/metrics`, and the `main()` entrypoint. |
-| `deps.py` | `get_pool`, `require_pool`, `get_router`, `get_actor` — typed FastAPI dependencies. |
+| `deps.py` | `get_pool`, `require_pool`, `get_actor` — typed FastAPI dependencies. |
 | `alertmanager.py` | The webhook surface and the pure `alerts_to_signals` mapper (P3, unchanged). |
 | `incidents.py` | The `/incidents/*` routes. |
 | `change_events.py` | `GET /change-events`. |

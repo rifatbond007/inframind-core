@@ -27,7 +27,7 @@ from inframind.metrics import record_incident_opened
 
 from .config import CorrelationParams
 from .fingerprint import fingerprint
-from .state_machine import is_active, transition
+from .state_machine import transition
 from .window import choose_incident
 
 _RANK = {Severity.INFO: 0, Severity.WARNING: 1, Severity.CRITICAL: 2}
@@ -246,4 +246,4 @@ class IncidentTracker:
         )
 
 
-__all__ = ["IncidentTracker", "is_active"]
+__all__ = ["IncidentTracker"]

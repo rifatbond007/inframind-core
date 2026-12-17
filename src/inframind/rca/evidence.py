@@ -22,6 +22,10 @@ from .change_correlation import ChangeEvent
 
 EvidenceKind = Literal["metric", "log_ref", "trace", "change", "baseline"]
 
+#: An anomaly contributes up to two items (the metric and its baseline), so the cap is
+#: expressed in log-line units and doubled to cover both.
+_EVIDENCE_PER_LOG_LINE = 2
+
 
 class Evidence(BaseModel):
     """One proof-of-cause item attached to a candidate (surface-map "Incidents out")."""
@@ -131,7 +135,7 @@ def build_evidence(
             )
         )
 
-    return evidence[: max_log_lines * 2] if max_log_lines else evidence
+    return evidence[: max_log_lines * _EVIDENCE_PER_LOG_LINE] if max_log_lines else evidence
 
 
 def scored_candidate(

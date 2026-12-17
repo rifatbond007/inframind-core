@@ -1,7 +1,7 @@
-"""FastAPI dependencies: the Postgres pool, the alerting router, and the actor identity.
+"""FastAPI dependencies: the Postgres pool and the actor identity.
 
-The pool and router live on `app.state` (set by `create_app`), so tests can inject a fake
-pool without booting Postgres. The actor comes from an `X-Actor` header per D25: the
+The pool lives on `app.state` (set by `create_app`), so tests can inject a fake pool
+without booting Postgres. The actor comes from an `X-Actor` header per D25: the
 value is the GitHub username of the human who initiated the action — never a display
 name and never an AI tool name. The API is the boundary where that is validated.
 """
@@ -12,9 +12,6 @@ from typing import Annotated
 
 import asyncpg
 from fastapi import Header, HTTPException, Request, status
-
-from inframind.alerting import AlertRouter
-from inframind.storage import StorageUnavailable
 
 # D25: the commit author format. A value that does not look like a GitHub username is
 # rejected rather than silently recorded.
@@ -35,11 +32,6 @@ def require_pool(request: Request) -> asyncpg.Pool:
             detail="storage is not configured",
         )
     return pool
-
-
-def get_router(request: Request) -> AlertRouter | None:
-    """Return the alerting router from `app.state`, or None when not wired."""
-    return getattr(request.app.state, "alerting_router", None)
 
 
 def get_actor(x_actor: Annotated[str | None, Header()] = None) -> str:
@@ -71,4 +63,4 @@ def get_actor(x_actor: Annotated[str | None, Header()] = None) -> str:
     return actor
 
 
-__all__ = ["StorageUnavailable", "get_actor", "get_pool", "get_router", "require_pool"]
+__all__ = ["get_actor", "get_pool", "require_pool"]

@@ -10,7 +10,6 @@ from inframind.detection.config import (
     LatencyParams,
     MetricProfile,
     ZScoreParams,
-    cooldown_s,
     freeze_window_s,
     load_params,
     load_prefixed,
@@ -71,11 +70,9 @@ def test_the_real_environment_is_used_by_default(monkeypatch: pytest.MonkeyPatch
     assert load_params(ZScoreParams, "zscore").window == 30
 
 
-def test_freeze_window_and_cooldown_defaults_and_overrides() -> None:
+def test_freeze_window_defaults_and_overrides() -> None:
     assert freeze_window_s({}) == 300.0
     assert freeze_window_s({"BASELINE_FREEZE_WINDOW": "60"}) == 60.0
-    assert cooldown_s({}) == 120.0
-    assert cooldown_s({"INFRAMIND_CORRELATION_COOLDOWN_S": "45"}) == 45.0
     with pytest.raises(ValueError, match="BASELINE_FREEZE_WINDOW"):
         freeze_window_s({"BASELINE_FREEZE_WINDOW": "soon"})
 

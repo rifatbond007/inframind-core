@@ -98,7 +98,6 @@ class ServiceGraph:
         self._callers: dict[str, set[str]] = {}
         self._version: int = 0
         self._updated_at: datetime = utcnow()
-        self._loaded_from_disk: bool = False
 
         if self._seed_path is not None:
             self._load_snapshot()
@@ -272,7 +271,6 @@ class ServiceGraph:
                     stub=bool(raw.get("stub", False)),
                 )
                 self._callers.setdefault(callee, set()).add(caller)
-            self._loaded_from_disk = True
             self._version += 1
         except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as e:
             log.error("graph_snapshot_unreadable", path=str(self._seed_path), error=str(e))

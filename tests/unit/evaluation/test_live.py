@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -42,12 +43,19 @@ from inframind.rca.change_correlation import ChangeEvent
 T0 = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
 
+@functools.cache
+def _specs_by_id() -> dict[str, ScenarioSpec]:
+    """Every committed scenario, keyed by id. Parsing 20 YAML files per call was most of this
+    module's runtime; `ScenarioSpec` is frozen, so the index is safe to share."""
+    return {spec.scenario_id: spec for spec in load_set("dev") + load_set("test")}
+
+
 def _spec(scenario_id: str) -> ScenarioSpec:
     """A committed scenario by id (dev or test)."""
-    for spec in load_set("dev") + load_set("test"):
-        if spec.scenario_id == scenario_id:
-            return spec
-    raise KeyError(scenario_id)
+    try:
+        return _specs_by_id()[scenario_id]
+    except KeyError:
+        raise KeyError(scenario_id) from None
 
 
 #: Status of a real PodChaos on this kind cluster, captured 2026-11-16 (pod-failure probe).

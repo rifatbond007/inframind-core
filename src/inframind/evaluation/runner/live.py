@@ -127,7 +127,6 @@ __all__ = [
     "fetch_changes_from_api",
     "fresh_history_start",
     "latest_recording_end",
-    "list_blocked_reasons",
     "read_graph",
     "read_signals",
     "rollout_state",
@@ -802,8 +801,3 @@ class LiveRunner:
         ends_at = onset + timedelta(seconds=spec.duration_s + spec.cooldown_s)
         marker = {"onset_ts": onset.isoformat(), "ends_at": ends_at.isoformat()}
         (record_to / FAULT_MARKER).write_text(json.dumps(marker) + "\n")
-
-
-def list_blocked_reasons(scenarios: Sequence[ScenarioSpec]) -> dict[str, str]:
-    """Return `{scenario_id: block_reason}` for every blocked scenario in `scenarios`."""
-    return {spec.scenario_id: spec.block_reason for spec in scenarios if spec.is_blocked}

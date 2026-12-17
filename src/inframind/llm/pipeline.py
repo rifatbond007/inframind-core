@@ -87,10 +87,15 @@ def explain(
     call = _build_call(params)
     prompt = build_prompt(incident, candidates, top_k=params.top_k)
 
+    # `summarise_with_validation` passes the prompt back with the retry hint; `build_prompt`
+    # already ran, so the closure sends `prompt` plus the hint rather than rebuilding it.
+    def call_with_hint(_prompt: str, hint: str | None) -> str:
+        return call(prompt if hint is None else f"{prompt}\n\n{hint}")
+
     started = time.perf_counter()
     try:
         result = summarise_with_validation(
-            lambda p, hint: call(prompt if hint is None else f"{prompt}\n\n{hint}"),
+            call_with_hint,
             prompt,
             candidates,
             provider=params.provider,

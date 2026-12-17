@@ -1,9 +1,9 @@
 """FastAPI app factory — `/healthz`, `/readyz`, `/metrics`, the Alertmanager webhook, and the incident routes.
 
 The P3 surface (`/healthz`, `/webhooks/alertmanager`) is unchanged. P6 adds the readiness
-probe, the Prometheus endpoint, and the incident routes; the Postgres pool and the
-alerting router are optional keyword-only arguments so the existing webhook tests (which
-run without storage) keep passing.
+probe, the Prometheus endpoint, and the incident routes; the Postgres pool is an optional
+keyword-only argument so the existing webhook tests (which run without storage) keep
+passing.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import asyncpg
 from fastapi import FastAPI, Response, status
 from redis.asyncio import Redis
 
-from inframind.alerting import AlertRouter
 from inframind.api.alertmanager import router as alertmanager_router
 from inframind.api.change_events import router as change_events_router
 from inframind.api.incidents import router as incidents_router
@@ -29,14 +28,13 @@ def create_app(
     *,
     webhook_secret: str,
     postgres_pool: asyncpg.Pool | None = None,
-    alerting_router: AlertRouter | None = None,
 ) -> FastAPI:
     """Build the app.
 
     `webhook_secret` is the bearer token Alertmanager must present.
-    `postgres_pool` and `alerting_router` are optional; without them the incident routes
-    and `/readyz` report "storage not configured" rather than crashing at boot, which is
-    what keeps the P3 test suite honest.
+    `postgres_pool` is optional; without it the incident routes and `/readyz` report
+    "storage not configured" rather than crashing at boot, which is what keeps the P3
+    test suite honest.
     """
     if not webhook_secret:
         raise ValueError("webhook secret must not be empty (INFRAMIND_ALERT_WEBHOOK_SECRET)")
@@ -44,7 +42,6 @@ def create_app(
     app.state.redis = redis
     app.state.webhook_secret = webhook_secret
     app.state.postgres_pool = postgres_pool
-    app.state.alerting_router = alerting_router
     app.include_router(alertmanager_router)
     app.include_router(incidents_router)
     app.include_router(change_events_router)
@@ -146,7 +143,7 @@ def main() -> None:
             Redis.from_url(redis_url()),
             webhook_secret=os.environ.get("INFRAMIND_ALERT_WEBHOOK_SECRET", ""),
             postgres_pool=pool,
-            # No AlertRouter here: alerts are dispatched by the rca process, next to the
+            # No alerting router: alerts are dispatched by the rca process, next to the
             # ranking they describe (D28, standard 06b.4). This process reads them back.
         )
         config = uvicorn.Config(

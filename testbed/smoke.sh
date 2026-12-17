@@ -156,7 +156,9 @@ check_prometheus() {
 }
 
 # =========================================================================
-# C4: Loki buildinfo (gateway does NOT proxy /ready — see runbook §6)
+# C4: Loki buildinfo. The gateway does proxy /ready now (loki.yaml nginxConfig),
+# but buildinfo is the stronger check: it proves a worker actually serves, not
+# just that the gateway is up.
 # =========================================================================
 check_loki() {
   local body_file="/tmp/inframind-smoke-loki.$$"
@@ -165,7 +167,7 @@ check_loki() {
     "$LOKI_URL/loki/api/v1/status/buildinfo" || true)"
   if [ "$code" != "200" ]; then
     log_fail "C4 loki: HTTP $code (expected 200) from $LOKI_URL/loki/api/v1/status/buildinfo"
-    log_warn "  note: gateway does NOT proxy /ready — use /loki/api/v1/status/buildinfo"
+    log_warn "  note: buildinfo is served by a worker; a 404 here means no worker behind the gateway"
     log_warn "  fix:  make obs   (reinstall the observability stack)"
     rm -f "$body_file"
     FAIL_COUNT=$((FAIL_COUNT + 1))

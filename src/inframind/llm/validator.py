@@ -28,7 +28,7 @@ from pydantic import ValidationError
 from inframind.common.logging import get_logger
 from inframind.rca.evidence import Candidate
 
-from .types import LLMSummary
+from .types import LLMClaim, LLMSummary
 
 logger = get_logger(__name__)
 
@@ -128,8 +128,6 @@ def template_summary(candidates: Sequence[Candidate]) -> LLMSummary:
         f"Deterministic fallback: the ranked top candidate is {top.service} "
         f"(score={top.score:.3f}, depth={top.depth}), supported by: {evidence}."
     )
-    from .types import LLMClaim
-
     claims = [LLMClaim(text=item.summary, evidence_id=item.id) for item in top.evidence[:3]]
     return LLMSummary(summary_text=text, claims=claims)
 

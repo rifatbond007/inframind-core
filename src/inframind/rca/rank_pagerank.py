@@ -138,7 +138,6 @@ def rank_pagerank(
     """
     params = params or RCAParams()
     limit = top_k if top_k is not None else params.top_k
-    _opened_at, _closed_at = window
 
     # Use the same bounded walk as the weighted ranker; otherwise the PageRank variant sees
     # only one hop and cannot find the actual root cause at depth > 1.
@@ -186,7 +185,7 @@ def rank_pagerank(
                 window=window,
                 score=score,
                 change_term=change_term,
-                confidence=_graph_confidence(graph, symptoms, service),
+                confidence=_adjacent_confidence(graph, symptoms, service),
             )
         )
 
@@ -218,7 +217,7 @@ def _depth_to(graph: ServiceGraph, target: str, symptoms: Sequence[str], max_dep
     return max_depth
 
 
-def _graph_confidence(graph: ServiceGraph, symptoms: Sequence[str], service: str) -> float:
+def _adjacent_confidence(graph: ServiceGraph, symptoms: Sequence[str], service: str) -> float:
     """Confidence: mean over walkable edges from the nearest symptom to `service`.
 
     A simpler surrogate than the path-aware confidence used by `rank.py` — sufficient for the

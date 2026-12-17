@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 from inframind.common.config import load_prefixed
 
@@ -63,20 +63,11 @@ class EvalParams:
     # Refuse to overwrite an existing results directory unless this is true.
     allow_overwrite: bool = False
 
-    # The two scenario set names. `eval-all` runs them both as one invocation.
-    sets: tuple[str, ...] = ("dev", "test")
-
     # Optional per-run seed override. None means "honour each scenario's seed".
     seed_override: int | None = None
 
-    # Whether to run the ablations in `make eval-ablation`. default on.
-    run_ablations: bool = True
-
     # Whether to run the six D7 baselines alongside InfraMind. default on.
     run_baselines: bool = True
-
-    # Extra env keys we recognise but don't expose on the dataclass yet.
-    extra: dict[str, str] = field(default_factory=dict)
 
 
 def load_eval_params(env: Mapping[str, str] | None = None) -> EvalParams:

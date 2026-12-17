@@ -227,9 +227,8 @@ def test_d1_invariant_no_llm_in_ranking_path(
 ) -> None:
     """The ranking path (`replay_run`) does not consult the LLM.
 
-    Passing `on_llm_summary=None` exercises the default path; if a future change routes
-    `summary` into `rank_candidates`, this test will catch it because the ranking will
-    have changed.
+    `replay_run` takes no summary hook at all; if a future change routes an LLM answer into
+    `rank_candidates`, this test will catch it because the ranking will have changed.
     """
     from inframind.evaluation.runner.replay import replay_run
     from inframind.evaluation.scoring import default_scorer
@@ -250,7 +249,6 @@ def test_d1_invariant_no_llm_in_ranking_path(
         seed=spec.seed,
         repeat=0,
         params=params,
-        on_llm_summary=None,
     )
     assert no_llm_row.predicted_root_cause == "cartservice"
 

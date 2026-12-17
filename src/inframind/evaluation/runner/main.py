@@ -44,7 +44,7 @@ from ..baselines import (
     RawAlertmanagerBaseline,
 )
 from ..config import EvalParams, eval_set_or_all, load_eval_params
-from ..scenarios import ScenarioError, load_set, runnable
+from ..scenarios import ScenarioError, fixture_dir_for, load_set, runnable
 from ..schema import ResultRow, ScenarioSpec
 from ..scoring import default_scorer
 from ..soak import SOAK_METHOD
@@ -380,11 +380,8 @@ def _run_one(
     repeat: int,
     run_baselines: bool,
     run_ablations: bool,
-    method: str = INFRA_METHOD,
 ) -> list[ResultRow]:
     """Replay one fixture for one (scenario, seed, repeat). Returns the infra + extras rows."""
-    from ..scenarios import fixture_dir_for
-
     seed = params.seed_override if params.seed_override is not None else spec.seed
     fixture_dir = fixture_dir_for(spec, params, repeat)
     if not has_signals(fixture_dir):
@@ -399,12 +396,12 @@ def _run_one(
     if _no_fault(spec, fixture_dir, repeat) or _dirty_baseline(spec, fixture_dir, repeat, traces):
         return []
 
-    run_id = make_run_id(spec=spec, seed=seed, repeat=repeat, method=method)
+    run_id = make_run_id(spec=spec, seed=seed, repeat=repeat, method=INFRA_METHOD)
     infra_row = replay_run(
         fixture_dir,
         spec=spec,
         scorer=default_scorer,
-        method=method,
+        method=INFRA_METHOD,
         method_kind="infra",
         run_id=run_id,
         seed=seed,
@@ -449,7 +446,6 @@ def _repeats(spec: ScenarioSpec, params: EvalParams) -> int:
 
 def _run_soak(specs: Sequence[ScenarioSpec], params: EvalParams) -> int:
     """Score every recorded soak window and write `soak.json`. Returns an exit code."""
-    from ..scenarios import fixture_dir_for
     from ..soak import score_soak, write_soak
 
     runs = []
@@ -496,8 +492,6 @@ def _print_live_plan(specs: Sequence[ScenarioSpec], params: EvalParams) -> None:
     Mirrors `_record_live`'s skip rules: blocked scenarios (unless allowed) and repeats that
     already hold a fixture (unless overwriting).
     """
-    from ..scenarios import fixture_dir_for
-
     for spec in specs:
         if spec.is_blocked and not params.allow_blocked:
             print(f"  {spec.scenario_id}  skip (blocked: {spec.block_reason})")
@@ -513,7 +507,6 @@ def _print_live_plan(specs: Sequence[ScenarioSpec], params: EvalParams) -> None:
 
 def _record_live(specs: Sequence[ScenarioSpec], params: EvalParams) -> int:
     """Record one fixture per (scenario, repeat) that has none yet. Returns an exit code."""
-    from ..scenarios import fixture_dir_for
     from .live import LiveRunner, LiveRunnerError
 
     try:
@@ -548,19 +541,18 @@ def _record_live(specs: Sequence[ScenarioSpec], params: EvalParams) -> int:
     return 0
 
 
-def _run_set(
-    scenario_set: str, args: argparse.Namespace, params: EvalParams
-) -> int | list[ResultRow]:
-    """Plan, record or replay one scenario set.
+def _load_specs(
+    scenario_set: str, args: argparse.Namespace
+) -> tuple[list[ScenarioSpec], list[ScenarioSpec], int] | None:
+    """Load `scenario_set`, apply `--scenario`, log the tallies.
 
-    Returns an exit code when the whole run must stop there (an error, or the soak run's own
-    result), else the replayed rows (empty for a dry run or a recording).
+    Returns `(specs, runnable_specs, blocked_count)`, or `None` when the set will not load.
     """
     try:
         specs = load_set(scenario_set)
     except ScenarioError as e:
         log.error("scenario_load_failed", scenario_set=scenario_set, error=str(e))
-        return 2
+        return None
 
     if args.scenario:
         specs = [s for s in specs if s.scenario_id in set(args.scenario)]
@@ -573,24 +565,41 @@ def _run_set(
         runnable=len(runnable_specs),
         blocked=blocked_count,
     )
+    return specs, runnable_specs, blocked_count
 
-    if args.live and args.dry_run:  # the recording plan; no kubectl, no Redis
+
+def _record_set(
+    specs: Sequence[ScenarioSpec], args: argparse.Namespace, params: EvalParams
+) -> int | list[ResultRow]:
+    """Print the recording plan, or record the fixtures. Recording skips blocked scenarios."""
+    if args.dry_run:  # the recording plan; no kubectl, no Redis
         _print_live_plan(specs, params)
         return []
+    code = _record_live(specs, params)
+    return code if code else []
 
-    if args.live:  # recording skips blocked scenarios (logged) rather than refusing
-        code = _record_live(specs, params)
-        if code:
-            return code
+
+def _soak_set(
+    specs: Sequence[ScenarioSpec],
+    runnable_specs: Sequence[ScenarioSpec],
+    args: argparse.Namespace,
+    params: EvalParams,
+) -> int | list[ResultRow]:
+    """Print the soak windows, or score them."""
+    if args.dry_run:
+        for spec in specs:
+            print(f"  {spec.scenario_id}  [soak]  {spec.duration_s:g} s fault-free")
         return []
+    return _run_soak(runnable_specs, params)
 
-    if args.soak:
-        if args.dry_run:
-            for spec in specs:
-                print(f"  {spec.scenario_id}  [soak]  {spec.duration_s:g} s fault-free")
-            return []
-        return _run_soak(runnable_specs, params)
 
+def _replay_set(
+    specs: Sequence[ScenarioSpec],
+    blocked_count: int,
+    args: argparse.Namespace,
+    params: EvalParams,
+) -> int | list[ResultRow]:
+    """Refuse a blocked set, print the replay plan, or replay the set."""
     if blocked_count and not params.allow_blocked:
         log.error(
             "blocked_scenarios_present",
@@ -598,13 +607,31 @@ def _run_set(
             hint="set INFRAMIND_EVAL_ALLOW_BLOCKED=1 to record blocked rows",
         )
         return 3
-
     if args.dry_run:
         for spec in specs:
             print(f"  {spec.scenario_id}  [{spec.status}]  {spec.fault_type}")
         return []
-
     return _replay_specs(specs, args, params)
+
+
+def _run_set(
+    scenario_set: str, args: argparse.Namespace, params: EvalParams
+) -> int | list[ResultRow]:
+    """Plan, record or replay one scenario set.
+
+    Returns an exit code when the whole run must stop there (an error, or the soak run's own
+    result), else the replayed rows (empty for a dry run or a recording).
+    """
+    loaded = _load_specs(scenario_set, args)
+    if loaded is None:
+        return 2
+    specs, runnable_specs, blocked_count = loaded
+
+    if args.live:
+        return _record_set(specs, args, params)
+    if args.soak:
+        return _soak_set(specs, runnable_specs, args, params)
+    return _replay_set(specs, blocked_count, args, params)
 
 
 def _replay_specs(

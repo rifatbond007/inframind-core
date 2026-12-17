@@ -139,6 +139,35 @@ def _coverage(rows: Sequence[ResultRow]) -> dict[str, Any]:
     return coverage
 
 
+def _warnings(rows: Sequence[ResultRow], coverage: dict[str, Any], params: Any) -> list[str]:
+    """Prose flags for anything that would make a bare aggregate misleading.
+
+    Read by the P9 writer and by a human reviewer, so each one names the number it is about.
+    """
+    warnings: list[str] = []
+    blocked_scenarios = {sid for entry in coverage.values() for sid in entry["blocked_scenarios"]}
+    if blocked_scenarios:
+        warnings.append(
+            f"{len(blocked_scenarios)} blocked scenario(s) contributed rows; their accuracy "
+            "is not a real result (see D2-Chaos-runtime / D26)."
+        )
+    if params is None:
+        return warnings
+    repeats = getattr(params, "repeats", None)
+    if not repeats:
+        return warnings
+    for set_name, entry in coverage.items():
+        expected = entry["scenario_count"] * repeats
+        actual = sum(1 for r in rows if r.scenario_set == set_name and r.method == "infra")
+        if actual < expected:
+            warnings.append(
+                f"set {set_name!r}: infra produced {actual} row(s) across "
+                f"{entry['scenario_count']} scenario(s); some have no committed "
+                "fixture and were skipped, so the aggregate is over a subset."
+            )
+    return warnings
+
+
 def write_summary_json(
     rows: Sequence[ResultRow],
     aggregates: Sequence[MethodAggregate],
@@ -157,27 +186,7 @@ def write_summary_json(
         "coverage": coverage,
     }
 
-    # Surface anything that would make a bare aggregate misleading, as prose the P9
-    # writer and a human reviewer both read.
-    warnings: list[str] = []
-    blocked_scenarios = {sid for entry in coverage.values() for sid in entry["blocked_scenarios"]}
-    if blocked_scenarios:
-        warnings.append(
-            f"{len(blocked_scenarios)} blocked scenario(s) contributed rows; their accuracy "
-            "is not a real result (see D2-Chaos-runtime / D26)."
-        )
-    if params is not None:
-        repeats = getattr(params, "repeats", None)
-        for set_name, entry in coverage.items():
-            if repeats:
-                expected = entry["scenario_count"] * repeats
-                actual = sum(1 for r in rows if r.scenario_set == set_name and r.method == "infra")
-                if actual < expected:
-                    warnings.append(
-                        f"set {set_name!r}: infra produced {actual} row(s) across "
-                        f"{entry['scenario_count']} scenario(s); some have no committed "
-                        "fixture and were skipped, so the aggregate is over a subset."
-                    )
+    warnings = _warnings(rows, coverage, params)
     if warnings:
         payload["warnings"] = warnings
 

@@ -33,7 +33,7 @@ from typing import Any, Protocol
 from inframind.common.anomaly import Anomaly
 from inframind.common.exceptions import InfraMindError
 from inframind.common.incident import Incident
-from inframind.common.signal import Signal
+from inframind.common.signal import Signal, Source
 from inframind.correlation.config import CorrelationParams
 from inframind.correlation.tracker import IncidentTracker
 from inframind.detection.engine import DetectionEngine
@@ -64,28 +64,6 @@ class Scorer(Protocol):
         false_positive: bool,
         blocked: bool,
     ) -> ResultRow: ...
-
-
-@dataclass(frozen=True, slots=True)
-class ReplayInputs:
-    """What `replay_run` needs from a fixture directory to reproduce a run."""
-
-    signals: list[Signal]
-    graph: ServiceGraph
-    onset_ts: datetime
-    window_s: float
-    fault_window: tuple[datetime, datetime]
-
-
-@dataclass(frozen=True, slots=True)
-class ReplayResult:
-    """What one fixture replay produced, plus what `scoring.py` needs to record a row."""
-
-    detected: bool
-    ranked: tuple[str, ...]
-    detection_latency_s: float | None
-    false_positive: bool
-    top_anomaly_ts: datetime | None = field(default=None, repr=False)
 
 
 #: The change events file a live recording writes (`runner/live.py`, D22).
@@ -148,7 +126,7 @@ def replay_signals(path: Path) -> list[Signal]:
 
     for prev, curr in itertools.pairwise(signals):
         if curr.ts < prev.ts:
-            raise ReplayError(f"{path}: ts not monotone (line {line_no}: {prev.ts} > {curr.ts})")
+            raise ReplayError(f"{path}: ts not monotone ({prev.ts} > {curr.ts})")
     return signals
 
 
@@ -334,7 +312,7 @@ def detect_incidents(
         # Mirror the worker's handle(): drive the tracker tick per signal.
         incidents.extend(tracker.tick(signal.ts))
         # Mirror the "attach_signal" path so Alertmanager signals are seen by the tracker.
-        if signal.source.value == "alertmanager":
+        if signal.source is Source.ALERTMANAGER:
             tracker.attach_signal(signal)
     return incidents
 
@@ -368,7 +346,6 @@ def replay_run(
     params: EvalParams,
     rca_params: RCAParams | None = None,
     correlation_params: CorrelationParams | None = None,
-    on_llm_summary: OnLLMSummary | None = None,
     traces: TraceCache | None = None,
 ) -> ResultRow:
     """Replay one fixture through detection → correlation → ranking, return a scored row.
@@ -376,6 +353,10 @@ def replay_run(
     The pipeline is built from the SAME detector / tracker / ranker modules a live run uses;
     replays are not stubs. Detection runs in-process, correlation in-process, ranking
     in-process. The bus is never touched. `traces` shares one replay across a fixture's runs.
+
+    D1: the ranking never consults the LLM, so there is no summary stage to call here. The
+    `no-llm` ablation is the executable form of that invariant — it reuses this function
+    unchanged and the runner asserts its ranking equals `infra`'s.
     """
     rca_params = rca_params or RCAParams()
     trace = (traces or TraceCache()).get(
@@ -401,28 +382,14 @@ def replay_run(
             params=rca_params,
         )
         ranked_services = tuple(c.service for c in ranked_candidates)
-
-        # D1 invariant check: ranking must not depend on the LLM. The no-llm ablation
-        # exercises this by *skipping* `explain`; here we only call it on demand.
-        if on_llm_summary is not None:
-            try:
-                summary, _provenance = on_llm_summary(
-                    incidents[0],
-                    ranked_candidates,
-                    scenario_id=spec.scenario_id,
-                )
-                # If a future ranking depended on `summary`, that is a D1 violation caught
-                # by the no-llm ablation. The harness never uses the summary for ranking.
-                _ = summary
-            except Exception:
-                pass
     else:
         ranked_services = ()
 
     # False-positive: a fault-free scenario (no `expected_root_cause`) should not open one.
+    # Only a soak spec has an empty label, and soak windows are scored by `soak.py`, never
+    # here — so for a fault replay this is always False. The D6 false-alarm rate comes from
+    # `soak.json`, not from this column.
     false_positive = bool(incidents) and not spec.expected_root_cause
-    # ... and the no-llm invariant: the LLM cannot change detection or ranking.
-    # The scorer is the seam that enforces this for baselines and ablations.
 
     return scorer(
         spec,
@@ -467,21 +434,9 @@ def _derive_onset(signals: Sequence[Signal]) -> datetime:
     Falls back to the first signal's `ts` if nothing looks like an alert.
     """
     for signal in signals:
-        if signal.source.value == "alertmanager":
+        if signal.source is Source.ALERTMANAGER:
             return signal.ts
     return signals[0].ts if signals else datetime.now(UTC)
-
-
-class OnLLMSummary(Protocol):
-    """Anything with the same signature as `inframind.llm.explain`."""
-
-    def __call__(
-        self,
-        incident: Incident,
-        candidates: Sequence[Any],
-        *,
-        scenario_id: str,
-    ) -> tuple[Any, Any]: ...
 
 
 class ReplayError(InfraMindError):
@@ -500,10 +455,7 @@ def make_run_id(*, spec: ScenarioSpec, seed: int, repeat: int, method: str) -> s
 __all__ = [
     "PRE_FAULT_ANOMALY_LIMIT",
     "SIGNALS_GZ",
-    "OnLLMSummary",
     "ReplayError",
-    "ReplayInputs",
-    "ReplayResult",
     "ReplayTrace",
     "Scorer",
     "TraceCache",

@@ -21,7 +21,7 @@ import httpx
 
 from inframind.common.ids import new_ulid
 
-from .types import ChannelName, SinkStatus
+from .types import SinkStatus
 
 
 async def send(
@@ -49,4 +49,4 @@ async def send(
     return alert_id, "queued"
 
 
-__all__ = ["ChannelName", "SinkStatus", "send"]
+__all__ = ["SinkStatus", "send"]

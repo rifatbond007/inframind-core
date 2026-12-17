@@ -133,8 +133,6 @@ ALL_METRICS: tuple[Any, ...] = (
     CALL_ERRORS,
 )
 
-_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
-
 
 def render_extra() -> str:
     """Return the eight InfraMind metrics in Prometheus text exposition format.
@@ -155,11 +153,6 @@ def render_extra() -> str:
     with contextlib.suppress(Exception):
         return generate_latest(REGISTRY).decode("utf-8")
     return ""
-
-
-def content_type() -> str:
-    """The exposition content type the workers' HTTP server advertises."""
-    return _CONTENT_TYPE
 
 
 def record_signal(source: str, signal_type: str) -> None:
@@ -259,7 +252,6 @@ __all__ = [
     "REGISTRY",
     "SIGNALS_RECEIVED",
     "WORKER_METRICS_PORT",
-    "content_type",
     "observe_graph_call",
     "observe_llm_call",
     "observe_ranking",
