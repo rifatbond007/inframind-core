@@ -82,7 +82,7 @@ correlation worker publishes `Incident` snapshots to `stream:incidents`
 class Anomaly(BaseModel):  # frozen, extra="forbid"
     id: str                  # ULID
     ts: datetime             # observation time of the source signal (tz-aware UTC)
-    detector: str            # "zscore" | "ewma" | "error_spike" | "latency_regression"
+    detector: str            # "zscore" | "ewma" | "error_spike" | "latency_regression" | "pod_replaced" | "call_error"
     service: str             # canonical lower-kebab
     signal_id: str           # the signal that fired
     score: float             # raw detector score
@@ -136,37 +136,53 @@ class Alert(BaseModel):
     id: str
     incident_id: str
     severity: Literal["info", "warning", "critical"]
-    channel: Literal["slack", "email", "webhook"]  # extensible, see D-`alerting`
+    channel: Literal["console", "webhook"]  # the sinks that exist (alerting/sinks/types.py)
     payload: dict                # the rendered, redacted, deduped payload
     sent_at: datetime
 ```
 
 **The wire shape of an alert is the alert's problem, not the schema's.** The renderer is in
-`inframind.alerting.render`. Routing by severity is in `inframind.alerting.router`.
+`inframind/alerting/payload.py`. Routing by severity is in `inframind.alerting.router`.
 
 ---
 
 ## Environment keys
 
-Read once at boot by `src/inframind/common/config.py` (a pydantic-settings class). The
-process **refuses to start** if a required key is missing.
+No central settings object: each layer reads its own keys. Tunables are frozen dataclasses
+built by `load_prefixed` in `src/inframind/common/config.py` from `INFRAMIND_<LAYER>_<FIELD>`
+overrides (`INFRAMIND_DETECTION_<DETECTOR>_*`, `INFRAMIND_CORRELATION_*`, `INFRAMIND_RCA_*`,
+`INFRAMIND_LLM_*`, `INFRAMIND_ALERTING_*`, `INFRAMIND_STORAGE_*`, `INFRAMIND_EVAL_*`; defaults
+in each layer's `config.py`). An override that cannot be cast raises `ValueError`. Every key
+has a default; none is checked at boot. The unprefixed keys:
 
 | Key | Required | Default | Purpose |
 |---|---|---|---|
-| `REDIS_URL` | yes | `redis://localhost:6379/0` | Streams + dedup keys |
-| `POSTGRES_URL` | yes | `postgres://inframind:inframind@localhost:5432/inframind` | Incident store |
-| `LLM_PROVIDER` | yes | `OPENAI` | `OPENAI` or `OLLAMA` |
-| `LLM_API_KEY` | when provider is `OPENAI` | — | Redacted before any log line |
+| `REDIS_URL` | no | `redis://localhost:6379/0` | Streams + dedup keys |
+| `POSTGRES_URL` | no | `postgresql://inframind:inframind@localhost:5432/inframind` | Incident store |
+| `LLM_PROVIDER` | no | `OPENAI` | `OPENAI` or `OLLAMA` (overrides `INFRAMIND_LLM_PROVIDER`) |
+| `LLM_API_KEY` | for the hosted LLM | — | `OPENAI_API_KEY` is accepted when empty. Redacted before any log line |
+| `LLM_BASE_URL` | no | `https://api.openai.com/v1` | OpenAI-compatible endpoint (Groq on the testbed) |
 | `LLM_MODEL` | no | `gpt-4o-mini` | Model name |
-| `OLLAMA_HOST` | when provider is `OLLAMA` | `http://localhost:11434` | Local fallback |
-| `INFRAMIND_ENV` | yes | `dev` | `dev` / `test` / `prod` — gates redaction strictness |
-| `LOG_LEVEL` | no | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
+| `LLM_TIMEOUT_S` | no | `15.0` | seconds per LLM request |
+| `INFRAMIND_LLM_OLLAMA_BASE_URL` | when provider is `OLLAMA` | `http://localhost:11434` | Local fallback |
+| `INFRAMIND_LLM_OLLAMA_FALLBACK` | no | `true` (compose and Helm set `false`) | `false` never tries a local model; no key means the template summary |
+| `INFRAMIND_ALERT_WEBHOOK_SECRET` | for the webhook | empty | Bearer token `POST /webhooks/alertmanager` checks |
+| `INFRAMIND_API_HOST` / `INFRAMIND_API_PORT` | no | `0.0.0.0` / `8080` | API bind address |
+| `METRICS_PORT` | no | `9100` | worker `/metrics` port |
+| `INFRAMIND_LOG_LEVEL` | no | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR` |
+| `PROMETHEUS_URL` / `LOKI_URL` / `JAEGER_URL` | no | `http://localhost:30090` / `:30100` / `:30686` | collector backends |
+| `PROM_INTERVAL_S` / `LOKI_INTERVAL_S` / `JAEGER_INTERVAL_S` | no | `30` | collector poll interval, seconds |
 | `BASELINE_FREEZE_WINDOW` | no | `300` | seconds — D4 freeze lease; renewed on every anomaly, so it only expires if the tracker stops renewing |
 | `INFRAMIND_CORRELATION_COOLDOWN_S` | no | `120` | seconds of signal-time quiet before an incident resolves |
 | `INFRAMIND_DETECTION_<DETECTOR>_<PARAM>` | no | see standard 05 §5.5 | per-detector tunables, e.g. `INFRAMIND_DETECTION_ZSCORE_THRESHOLD` |
 | `DETECTION_CONCURRENCY` | no | — | **not implemented**: one worker (YAGNI) |
 | `RCA_GRAPH_PATH` | no | `data/service-graph.json` | Built by the testbed engineer |
-| `EVAL_SEED` | only in `test` | `0` | Reproducibility for evaluation (D6) |
+| `CHANGE_CORRELATION_PRE_WINDOW_S` | no | `1800` | seconds before `opened_at` a K8s change still counts (`w4`, standard 14) |
+| `INFRAMIND_WATCH_NAMESPACES` | no | empty (no watch) | comma-separated namespaces the change watcher follows (D22) |
+| `K8S_WATCH_TIMEOUT_S` | no | `300` | change-watch reconnect timeout, seconds |
+| `KUBECONFIG` | no | in-cluster config | kubeconfig for the change watcher and `eval-live` |
+| `INFRAMIND_EVAL_SCENARIO_ID` | no | unset | stamped on new incidents during evaluation |
+| `INFRAMIND_EVAL_SEED` | no | unset (each scenario's seed) | Reproducibility override for evaluation (D6) |
 
 `.env.example` carries the same list with empty values. The real `.env` is gitignored.
 
@@ -193,8 +209,8 @@ port-forward`.** No outbound internet access is required to run the system.
 
 ## Storage schema (Postgres)
 
-The schema is owned by the alerting-storage engineer. Migrations live in
-`src/inframind/storage/migrations/`. Tables:
+The schema is owned by the alerting-storage engineer. There are no migrations: the
+idempotent `INIT_SQL` in `src/inframind/storage/schema.py` creates them. Tables:
 
 | Table | Purpose | Notes |
 |---|---|---|
@@ -203,6 +219,7 @@ The schema is owned by the alerting-storage engineer. Migrations live in
 | `evidence` | one row per evidence item | FK to `candidates.id`, payload is JSONB |
 | `alerts` | one row per alert sent | FK to `incidents.id`, redacted payload stored |
 | `audit_log` | append-only | every state change, every external call. No `UPDATE`, no `DELETE` |
+| `change_events` | one row per K8s change (D22) | append-only, metadata only, indexed on `(service, occurred_at DESC)` |
 
 `audit_log` is the one table that is write-only. The only API on it is `INSERT` and `SELECT`.
 
@@ -222,6 +239,7 @@ FastAPI app at `src/inframind/api/app.py`. Routes are the only public HTTP surfa
 | `/incidents/{id}` | GET | one incident with candidates, evidence, and alerts |
 | `/incidents/{id}/ack` | POST | mark acknowledged |
 | `/incidents/{id}/resolve` | POST | mark resolved (used by humans, not by the loop) |
+| `/change-events` | GET | K8s change events, requires tz-aware `?start` and `?end`, optional `?service` |
 
 No PATCH, no DELETE. State transitions are explicit.
 
@@ -232,4 +250,4 @@ No PATCH, no DELETE. State transitions are explicit.
 - No DL model endpoints. D3.
 - No webhooks for the LLM, no inbound HTTP from third parties, no auto-remediation endpoints. D8.
 - No direct database access from outside the cluster. The API is the only door.
-- No long-running HTTP connections; the Alertmanager webhook is the only POST the API accepts.
+- No long-running HTTP connections; the Alertmanager webhook is the only push ingress (ack/resolve are the other POSTs).

@@ -26,7 +26,7 @@ inframind/
 ├── deploy/                    # Dockerfiles + Helm chart for InfraMind itself
 ├── docs/                      # human-readable docs (this set lives under docs/standards/)
 ├── paper/                     # LaTeX source + bibliography
-└── .claude/                   # 19 agents + 15 skills (the AI team)
+└── .claude/                   # 19 agents + 32 skills (the AI team)
 ```
 
 ## 1.2 The rule: one stage, one directory, one owner
@@ -52,7 +52,7 @@ an existing subpackage is owned by the stage's owner.
 
 ## 1.3 Inter-module dependency rules
 
-These are enforced by code review; the lint config catches the obvious cases.
+These are enforced by `tests/unit/test_module_dag.py` (its `ALLOWED` and `ROOT_ALLOWED` tables).
 
 - **`common/` imports nothing from InfraMind.** It depends only on third-party libraries.
 - **`ingestion/` depends on `common/`.** It must not depend on `detection/` or anything downstream.
@@ -64,6 +64,10 @@ These are enforced by code review; the lint config catches the obvious cases.
 - **`storage/` depends on `common/`, `correlation/`, `rca/`.** It must not depend on `alerting/`, `api/`.
 - **`api/` depends on `common/`, `storage/`, `alerting/`.** It is the only module that imports
   FastAPI.
+- **`evaluation/` depends on `common/`, `correlation/`, `detection/`, `rca/`, `llm/`.**
+- **Root modules:** `metrics.py` depends on `common/`; `main.py` (the D28 composition root)
+  depends on `common/`, `rca/`, `llm/`, `alerting/`, `storage/` and is the only module that may
+  hold the full post-RCA chain.
 
 The dependency graph is a DAG. There are no cycles. A reviewer must reject any PR that introduces
 one.
@@ -75,7 +79,7 @@ Only the things that every other stage genuinely needs:
 | Module | Purpose |
 |---|---|
 | `signal.py` | The `Signal` Pydantic model (section 3). |
-| `config.py` | Pydantic-settings class reading the env keys (section 9 + `surface-map.md`). |
+| `config.py` | Dataclass env helpers: `load_prefixed` builds a layer's tunables from `INFRAMIND_<LAYER>_<FIELD>`, `_seconds` reads a duration (`surface-map.md`). |
 | `logging.py` | The structured JSON logger. Used by every module. |
 | `stream_keys.py` | The pinned Redis stream key names. Single source for `stream:signals`, `stream:incidents`. |
 | `exceptions.py` | The domain exception hierarchy (`IngestionError`, `DetectionError`, `RcaError`, ...). |
@@ -87,6 +91,8 @@ Only the things that every other stage genuinely needs:
 | `incident.py` | The `Incident` wire model on `stream:incidents` (surface-map "Incidents out"). |
 | `collector_state.py` | Cursor and seen-key state that survives a collector restart. |
 | `redact.py` | Secret/PII redaction applied before text reaches the bus or an LLM (D9). |
+| `validation.py` | Timestamp and attrs field checks shared by the wire models (`Signal`, `Anomaly`, `Incident`, `GraphUpdate`, RCA models). |
+| `lifecycle.py` | Process plumbing every worker shares: `stop_on_signals`, `wait_or_stop`, `poll_until_stopped`, `redis_url`. |
 
 If you find yourself reaching for a third-party utility, ask: would this be useful to every
 stage? If yes, it belongs here. If no, it belongs in the stage that needs it.

@@ -41,7 +41,7 @@ class GraphUpdate(BaseModel):
 
 - **Authoritative live copy:** in-memory in the **RCA worker** (`src/inframind/rca/graph.py`, P5). Single writer, single reader. The RCA stage is the only consumer on the request path.
 - **Cold-start seed:** `data/service-graph.json` on disk. The path is pinned by `RCA_GRAPH_PATH` (already named in `docs/surface-map.md` environment keys). Default `data/service-graph.json`. The file is gitignored when generated, committed when used as a fixture.
-- **Live updates:** the **OTel / Jaeger collector** (`src/inframind/ingestion/otel.py` and `jaeger.py`) emits a `GraphUpdate` event on the pinned Redis stream `stream:graph-updates`. The RCA worker consumes the stream, applies updates, and acks. **No synchronous write back to disk** on every update — disk snapshot is on a separate timer (section 13.6).
+- **Live updates:** the **OTel / Jaeger collector** (`src/inframind/ingestion/jaeger.py`) emits a `GraphUpdate` event on the pinned Redis stream `stream:graph-updates`. The RCA worker consumes the stream, applies updates, and acks. **No synchronous write back to disk** on every update — disk snapshot is on a separate timer (section 13.6).
 - **Replication:** none. There is exactly one RCA worker. If the project ever scales to multiple RCA replicas, the contract changes — that is a D-change.
 
 ### Why the RCA worker owns the live copy

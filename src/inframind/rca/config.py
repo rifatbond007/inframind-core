@@ -8,10 +8,11 @@ probability (standard 06.5). `INFRAMIND_RCA_TIEBREAK_SEED` makes tie-breaking re
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from inframind.common.config import load_prefixed
+from inframind.common.config import _seconds, load_prefixed
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,10 @@ class RCAParams:
     max_samples: int = 100
     low_confidence_multiplier: float = 0.1
 
+    # Change correlation `w4` (standard 14.7): how far before `opened_at` a change still counts.
+    # Set by the unprefixed `CHANGE_CORRELATION_PRE_WINDOW_S` that standard 14 documents.
+    change_correlation_pre_window_s: float = 1800.0
+
     # PageRank variant (section 6.5).
     pagerank_alpha: float = 0.85
     top_k: int = 5
@@ -43,22 +48,21 @@ class RCAParams:
     tiebreak_seed: int = 0
 
 
+_PREFIXED_PRE_WINDOW = "INFRAMIND_RCA_CHANGE_CORRELATION_PRE_WINDOW_S"
+
+
 def load_rca_params(env: Mapping[str, str] | None = None) -> RCAParams:
-    """Build `RCAParams` from env (`os.environ` when `env` is None)."""
-    return load_prefixed(RCAParams, "INFRAMIND_RCA", env)
+    """Build `RCAParams` from env (`os.environ` when `env` is None).
+
+    `CHANGE_CORRELATION_PRE_WINDOW_S` (unprefixed, standard 14.7) sets the change pre-window;
+    the prefixed `INFRAMIND_RCA_` spelling of that field is not part of the contract and is ignored.
+    """
+    source = os.environ if env is None else env
+    prefixed = {k: v for k, v in source.items() if k != _PREFIXED_PRE_WINDOW}
+    params = load_prefixed(RCAParams, "INFRAMIND_RCA", prefixed)
+    return replace(params, change_correlation_pre_window_s=change_correlation_pre_window_s(env))
 
 
 def change_correlation_pre_window_s(env: Mapping[str, str] | None = None) -> float:
     """Return `CHANGE_CORRELATION_PRE_WINDOW_S` in seconds (default 1800 = 30 min)."""
-    import os
-
-    source = os.environ if env is None else env
-    if "CHANGE_CORRELATION_PRE_WINDOW_S" not in source:
-        return 1800.0
-    try:
-        return float(source["CHANGE_CORRELATION_PRE_WINDOW_S"])
-    except ValueError as e:
-        raise ValueError(
-            f"CHANGE_CORRELATION_PRE_WINDOW_S={source['CHANGE_CORRELATION_PRE_WINDOW_S']!r} "
-            f"is not a number of seconds"
-        ) from e
+    return _seconds("CHANGE_CORRELATION_PRE_WINDOW_S", 1800.0, env)

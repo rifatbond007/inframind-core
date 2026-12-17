@@ -58,12 +58,13 @@ import subprocess
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from inframind.common import stream_keys
 from inframind.common.graph_update import GraphUpdate
+from inframind.common.lifecycle import redis_url
 from inframind.common.logging import get_logger
 from inframind.common.signal import Signal
 from inframind.common.time import utcnow
@@ -73,7 +74,17 @@ from inframind.rca.graph import ServiceGraph
 from ..config import EvalParams
 from ..scenarios import BLOCKED_REASON
 from ..schema import FixtureMeta, ScenarioSpec
-from .replay import CHANGES_JSON, SIGNALS_GZ, has_signals, write_signals_gz
+from .replay import (
+    CHANGES_JSON,
+    GRAPH_JSON,
+    META_JSON,
+    SIGNALS_GZ,
+    has_signals,
+    write_signals_gz,
+)
+
+if TYPE_CHECKING:
+    from redis import Redis
 
 log = get_logger(__name__)
 
@@ -218,8 +229,11 @@ def config_change_commands(spec: ScenarioSpec) -> tuple[list[str], list[str]]:
 # --- reading the bus ------------------------------------------------------------------
 
 
-def _iter_stream(redis: Any, stream: str, start_ms: int, end_ms: int) -> Iterator[bytes]:
-    """Yield the `data` payload of every entry with an id in `[start_ms, end_ms]`."""
+def _iter_stream(redis: Redis, stream: str, start_ms: int, end_ms: int) -> Iterator[bytes | str]:
+    """Yield the `data` payload of every entry with an id in `[start_ms, end_ms]`.
+
+    An entry redis-py returns without fields (deleted while being read) is skipped.
+    """
     lower = f"{start_ms}-0"
     upper = f"{end_ms}-18446744073709551615"
     while True:
@@ -227,18 +241,19 @@ def _iter_stream(redis: Any, stream: str, start_ms: int, end_ms: int) -> Iterato
         if not page:
             return
         for _entry_id, fields in page:
+            if fields is None:
+                continue
             payload = fields.get(_BUS_FIELD) or fields.get(_BUS_FIELD.decode())
             if payload is not None:
                 yield payload
-        last = page[-1][0]
-        last = last.decode() if isinstance(last, bytes) else str(last)
+        last = _entry_id_text(page[-1][0])
         ms, seq = last.split("-")
         lower = f"{ms}-{int(seq) + 1}"
         if len(page) < _XRANGE_PAGE:
             return
 
 
-def read_signals(redis: Any, start: datetime, end: datetime) -> list[Signal]:
+def read_signals(redis: Redis, start: datetime, end: datetime) -> list[Signal]:
     """Signals observed in `[start, end]`, sorted by `(ts, id)` as replay requires.
 
     The stream range is by publish time, so a late-published line (Loki can lag by tens of
@@ -263,7 +278,7 @@ def read_signals(redis: Any, start: datetime, end: datetime) -> list[Signal]:
     return signals
 
 
-def read_graph(redis: Any, end: datetime) -> ServiceGraph:
+def read_graph(redis: Redis, end: datetime) -> ServiceGraph:
     """Fold every `GraphUpdate` published up to `end` into a fresh `ServiceGraph`.
 
     This is the graph the RCA worker would hold at `end`, rebuilt from the same stream it
@@ -306,14 +321,18 @@ def write_changes(path: Path, events: Sequence[ChangeEvent]) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n")
 
 
+def _entry_id_text(entry_id: Any) -> str:
+    """A Redis stream entry id as text: redis-py returns bytes unless it decodes responses."""
+    return entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
+
+
 def _entry_ms(entry_id: Any) -> int:
     """Milliseconds part of a Redis stream entry id (`<ms>-<seq>`)."""
-    text = entry_id.decode() if isinstance(entry_id, bytes) else str(entry_id)
-    return int(text.split("-")[0])
+    return int(_entry_id_text(entry_id).split("-")[0])
 
 
 def fresh_history_start(
-    redis: Any, now: datetime, *, lookback_s: float, max_gap_s: float
+    redis: Redis, now: datetime, *, lookback_s: float, max_gap_s: float
 ) -> datetime | None:
     """Start of the unbroken run of `stream:signals` entries that reaches up to `now`.
 
@@ -326,7 +345,7 @@ def fresh_history_start(
     The result is never earlier than the window start, so a caller only learns whether at
     least `lookback_s` of unbroken history exists, not how much more.
     """
-    now_ms = int(now.timestamp() * 1000)
+    now_ms = _ms(now)
     floor_ms = now_ms - int((lookback_s + max_gap_s) * 1000)
     gap_ms = max_gap_s * 1000
     newest = now_ms
@@ -346,16 +365,14 @@ def fresh_history_start(
             seen_any = True
         if len(page) < _XRANGE_PAGE:
             break
-        last = page[-1][0]
-        last = last.decode() if isinstance(last, bytes) else str(last)
-        cursor = "(" + last
+        cursor = "(" + _entry_id_text(page[-1][0])
     if not seen_any:
         return None
     return _from_ms(newest)
 
 
 def _from_ms(ms: int) -> datetime:
-    return datetime.fromtimestamp(ms / 1000, tz=utcnow().tzinfo)
+    return datetime.fromtimestamp(ms / 1000, tz=UTC)
 
 
 def latest_recording_end(fixture_root: Path) -> datetime | None:
@@ -442,7 +459,7 @@ class LiveRunner:
         kubeconfig_path: Path | None = None,
         *,
         params: EvalParams | None = None,
-        redis: Any = None,
+        redis: Redis | None = None,
         run_command: CommandRunner | None = None,
         now: Callable[[], datetime] = utcnow,
         sleep: Callable[[float], None] = time.sleep,
@@ -503,11 +520,11 @@ class LiveRunner:
             raise LiveRunnerError(f"{' '.join(args[:4])} failed: {err.strip()}")
         return out
 
-    def _redis_client(self) -> Any:
+    def _redis_client(self) -> Redis:
         if self._redis is None:
             from redis import Redis
 
-            self._redis = Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
+            self._redis = Redis.from_url(redis_url())
         return self._redis
 
     def run_scenario(
@@ -765,7 +782,7 @@ class LiveRunner:
             raise LiveRunnerError(f"{meta.scenario_id}: no signals in the recorded window")
         record_to.mkdir(parents=True, exist_ok=True)
         write_signals_gz(record_to / SIGNALS_GZ, signals)
-        (record_to / "graph.json").write_text(json.dumps(graph.snapshot(), indent=2) + "\n")
+        (record_to / GRAPH_JSON).write_text(json.dumps(graph.snapshot(), indent=2) + "\n")
         write_changes(record_to / CHANGES_JSON, changes)
         provenance = {
             **meta.as_dict(),
@@ -775,7 +792,7 @@ class LiveRunner:
             "change_events": len(changes),
             **({"fault_free": True} if fault_free else {}),
         }
-        (record_to / "meta.json").write_text(json.dumps(provenance, indent=2) + "\n")
+        (record_to / META_JSON).write_text(json.dumps(provenance, indent=2) + "\n")
         (record_to / FAULT_MARKER).unlink(missing_ok=True)
 
     @staticmethod

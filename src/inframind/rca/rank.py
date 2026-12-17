@@ -35,11 +35,12 @@ from .change_correlation import ChangeEvent, change_correlation
 from .config import RCAParams
 from .evidence import (
     Candidate,
+    CandidateBundle,
     anomalies_by_service,
-    build_evidence,
     changes_by_service,
     downstream_depth,
     earliest_onset,
+    scored_candidate,
 )
 from .graph import ServiceGraph
 from .traversal import Candidate as WalkCandidate
@@ -126,7 +127,9 @@ def rank_candidates(
         severity_term = anomaly_severity(service_anomalies)
         onset_term = earliest_onset(service_anomalies, opened_at)
         depth_term = downstream_depth(depth, params.max_depth)
-        change_term = change_correlation(service, window, change_events)
+        change_term = change_correlation(
+            service, window, change_events, pre_window_s=params.change_correlation_pre_window_s
+        )
 
         # Downweight by graph confidence so a cold-start (zero-confidence) topology cannot
         # dominate the ranking on structure alone (standard 13.2).
@@ -140,24 +143,15 @@ def rank_candidates(
         )
         score = raw_score * (1.0 - (1.0 - confidence) * (1.0 - params.low_confidence_multiplier))
 
-        from .evidence import CandidateBundle  # local import avoids a cycle at module load
-
         bundle = CandidateBundle(
             service=service,
             depth=depth,
             anomalies=service_anomalies,
             changes=service_changes,
         )
-        evidence = build_evidence(bundle, window=window)
-
         scored.append(
-            Candidate(
-                service=service,
-                score=score,
-                depth=depth,
-                change_correlation=change_term,
-                confidence=confidence,
-                evidence=evidence,
+            scored_candidate(
+                bundle, window=window, score=score, change_term=change_term, confidence=confidence
             )
         )
 

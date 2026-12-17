@@ -32,6 +32,7 @@ no-op.
 from __future__ import annotations
 
 import contextlib
+import os
 from typing import Any
 
 from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
@@ -209,6 +210,11 @@ def record_call_error(caller: str, callee: str) -> None:
         CALL_ERRORS.labels(caller=caller, callee=callee).inc()
 
 
+def start_worker_metrics() -> Any:
+    """Serve the registry on `METRICS_PORT` (default `WORKER_METRICS_PORT`) for a worker."""
+    return start_http_server(int(os.environ.get("METRICS_PORT", str(WORKER_METRICS_PORT))))
+
+
 def start_http_server(port: int = WORKER_METRICS_PORT, addr: str = "0.0.0.0") -> Any:
     """Serve `REGISTRY` over HTTP on `port` in this process's background thread.
 
@@ -244,7 +250,9 @@ __all__ = [
     "ALERTS_SENT",
     "ALL_METRICS",
     "ANOMALIES_EMITTED",
+    "CALL_ERRORS",
     "DURATION_BUCKETS",
+    "GRAPH_CALL_LATENCY",
     "INCIDENTS_OPENED",
     "LLM_CALL_DURATION",
     "RCA_RANKING_DURATION",
@@ -252,12 +260,15 @@ __all__ = [
     "SIGNALS_RECEIVED",
     "WORKER_METRICS_PORT",
     "content_type",
+    "observe_graph_call",
     "observe_llm_call",
     "observe_ranking",
     "record_alert",
     "record_anomaly",
+    "record_call_error",
     "record_incident_opened",
     "record_signal",
     "render_extra",
     "start_http_server",
+    "start_worker_metrics",
 ]

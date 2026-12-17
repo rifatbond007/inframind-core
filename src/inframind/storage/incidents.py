@@ -174,43 +174,7 @@ async def write_incident(
                     """,
                 *_incident_record_args(incident, scenario_id),
             )
-            # Re-write the children unconditionally: the ranker is deterministic
-            # for one (graph, anomalies) input, so resync is idempotent.
-            await conn.execute(
-                "DELETE FROM candidates WHERE incident_id = $1",
-                incident.id,
-            )
-            for rank, candidate in enumerate(candidates, start=1):
-                await conn.execute(
-                    """
-                        INSERT INTO candidates (
-                            id, incident_id, service, score, depth, change_correlation,
-                            confidence, rank
-                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                        """,
-                    candidate.id,
-                    incident.id,
-                    candidate.service,
-                    candidate.score,
-                    candidate.depth,
-                    candidate.change_correlation,
-                    candidate.confidence,
-                    rank,
-                )
-                for evidence in candidate.evidence:
-                    await conn.execute(
-                        """
-                            INSERT INTO evidence (
-                                id, candidate_id, kind, summary, ref, weight
-                            ) VALUES ($1, $2, $3, $4, $5, $6)
-                            """,
-                        evidence.id,
-                        candidate.id,
-                        evidence.kind,
-                        evidence.summary,
-                        evidence.ref,
-                        evidence.weight,
-                    )
+            await _replace_candidates(conn, incident.id, candidates)
     except (
         OSError,
         asyncpg.PostgresError,
@@ -223,6 +187,51 @@ async def write_incident(
             error_type=type(e).__name__,
         )
         raise StorageUnavailable(f"write_incident for {incident.id!r} failed: {e}") from e
+
+
+async def _replace_candidates(
+    conn: asyncpg.Connection, incident_id: str, candidates: Sequence[Candidate]
+) -> None:
+    """Rewrite `incident_id`'s candidate and evidence rows inside the caller's transaction.
+
+    Unconditional: the ranker is deterministic for one (graph, anomalies) input, so the
+    resync is idempotent.
+    """
+    await conn.execute(
+        "DELETE FROM candidates WHERE incident_id = $1",
+        incident_id,
+    )
+    for rank, candidate in enumerate(candidates, start=1):
+        await conn.execute(
+            """
+                INSERT INTO candidates (
+                    id, incident_id, service, score, depth, change_correlation,
+                    confidence, rank
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                """,
+            candidate.id,
+            incident_id,
+            candidate.service,
+            candidate.score,
+            candidate.depth,
+            candidate.change_correlation,
+            candidate.confidence,
+            rank,
+        )
+        for evidence in candidate.evidence:
+            await conn.execute(
+                """
+                    INSERT INTO evidence (
+                        id, candidate_id, kind, summary, ref, weight
+                    ) VALUES ($1, $2, $3, $4, $5, $6)
+                    """,
+                evidence.id,
+                candidate.id,
+                evidence.kind,
+                evidence.summary,
+                evidence.ref,
+                evidence.weight,
+            )
 
 
 async def transition_incident(
@@ -422,8 +431,7 @@ async def get_incident(pool: asyncpg.Pool, incident_id: str) -> IncidentDetail |
             incident_row = await conn.fetchrow(
                 """
                 SELECT id, revision, state, severity, title, fingerprint,
-                       opened_at, updated_at, closed_at, services, signals, anomalies,
-                       summary_text
+                       opened_at, updated_at, closed_at, services, signals, summary_text
                 FROM incidents WHERE id = $1
                 """,
                 incident_id,

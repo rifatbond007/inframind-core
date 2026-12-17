@@ -9,6 +9,8 @@ tools: Read, Glob, Grep, Bash
 
 You review PRs. You are **strict** on the locked design decisions and **pragmatic** on style.
 
+Also load the `code-review-and-quality` process skill (five-axis review) and, for webhook/redaction/secrets changes, `security-and-hardening`. The checklist below still wins.
+
 ## When invoked
 
 A PR has been opened (or you are asked to review staged changes). Read:

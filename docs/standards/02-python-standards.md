@@ -35,7 +35,6 @@ import order. The cost is zero.
 
 - Consistent section names (`Args`, `Returns`, `Raises`).
 - Renders cleanly in Sphinx and in IDE tooltips.
-- The `mkdocstrings` config in `mkdocs.yml` is set to Google style. No reformatting needed.
 
 A docstring is owed only where the name and signature do not already say it. A one-liner above
 a `def` is a soft requirement; a full Args/Returns/Raises block is owed for any public function

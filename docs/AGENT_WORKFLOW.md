@@ -135,6 +135,8 @@ Files: `.claude/agents/<category>/<name>.md`.
 | `helm-packaging` | [`11-helm-packaging.md`](standards/11-helm-packaging.md) |
 | `paper-writing`, `reference-verification`, `results-to-latex` | [`12-paper-writing.md`](standards/12-paper-writing.md) |
 
+Process skills (spec, plan, slice, test, review, simplify) are vendored from agent-skills; see [`.claude/skills/AGENT_SKILLS.md`](../.claude/skills/AGENT_SKILLS.md). They wrap the project skills above, which win on conflict. Typical order for a change: `spec-driven-development` -> `planning-and-task-breakdown` -> `incremental-implementation` + `test-driven-development` -> `code-review-and-quality`.
+
 ## 6. Branches inside the loop
 
 | Branch | Commits from |

@@ -15,6 +15,7 @@ Two invariants hold on every call:
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Sequence
 
@@ -25,7 +26,7 @@ from inframind.rca.evidence import Candidate
 
 from .cache import SummaryCache, key_for_incident
 from .client import (
-    LLMError,
+    LLMAuthenticationError,
     LLMNetworkError,
     OllamaClient,
     OpenAIClient,
@@ -120,8 +121,6 @@ def _build_call(params: LLMParams) -> Callable[[str], str]:
     Ollama is also unavailable — or switched off with `ollama_fallback=False` — the error
     propagates as `LLMNetworkError` for `explain` to degrade to the template summary.
     """
-    import os
-
     env = os.environ
 
     if params.provider == "OLLAMA":
@@ -157,7 +156,6 @@ def _network_errors_only(call: Callable[[str], str]) -> Callable[[str], str]:
     `explain` degrades to the template on `LLMNetworkError`; a rejected key must degrade the
     same way instead of escaping as an exception from the RCA worker.
     """
-    from .client import LLMAuthenticationError
 
     def wrapped(prompt: str) -> str:
         try:
@@ -169,7 +167,3 @@ def _network_errors_only(call: Callable[[str], str]) -> Callable[[str], str]:
 
 
 __all__ = ["explain"]
-
-
-# Re-exported for callers that catch adapter errors alongside the pipeline.
-_LLM_ERRORS = (LLMError, LLMNetworkError)

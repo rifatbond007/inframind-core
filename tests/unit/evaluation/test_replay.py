@@ -253,3 +253,27 @@ def test_d1_invariant_no_llm_in_ranking_path(
         on_llm_summary=None,
     )
     assert no_llm_row.predicted_root_cause == "cartservice"
+
+
+def test_trace_cache_replays_each_distinct_input_once(repo_paths: tuple[Path, Path]) -> None:
+    """Equal inputs share one trace; other correlation params or windows replay again."""
+    from dataclasses import replace
+
+    from inframind.correlation.config import CorrelationParams
+    from inframind.evaluation.config import EvalParams
+    from inframind.evaluation.runner.replay import TraceCache, replay_trace
+
+    fixture = next(_repo_fixtures(repo_paths).glob("*/r0"))
+    params = EvalParams()
+    traces = TraceCache()
+
+    first = traces.get(fixture, params=params)
+    assert traces.get(fixture, params=params) is first
+    assert traces.get(fixture, params=params, correlation_params=CorrelationParams()) is first
+    other = traces.get(fixture, params=params, correlation_params=CorrelationParams(cooldown_s=1))
+    assert other is not first
+    wider = traces.get(fixture, params=replace(params, detect_window_s=params.detect_window_s + 60))
+    assert wider is not first
+
+    uncached = replay_trace(fixture, params=params)
+    assert [i.services for i in uncached.incidents] == [i.services for i in first.incidents]

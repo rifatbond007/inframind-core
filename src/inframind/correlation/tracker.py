@@ -129,13 +129,16 @@ class IncidentTracker:
     def tick(self, now: datetime) -> list[Incident]:
         """Expire or resolve incidents, keep the rest frozen; return the snapshots to publish."""
         out: list[Incident] = []
+        # A service renewed in this tick stays frozen for the rest of it (`_release` keeps any
+        # service an active record holds), so renewing it again would only repeat the call.
+        renewed: set[str] = set()
         for record in sorted(self._active.values(), key=lambda r: (r.opened_at, r.id)):
             if (now - record.opened_at).total_seconds() >= self._params.max_age_s:
                 record.state = transition(record.state, "expire")
             elif (now - record.last_anomaly_ts).total_seconds() >= self._params.cooldown_s:
                 record.state = transition(record.state, "resolve")
             else:
-                self._renew(record, now)
+                self._renew(record, now, skip=renewed)
                 if self._due(record, now):
                     out.append(self._snapshot(record, at=now))
                 continue
@@ -184,9 +187,17 @@ class IncidentTracker:
             return Severity.CRITICAL
         return Severity.WARNING if record.severity is not Severity.INFO else record.severity
 
-    def _renew(self, record: _Record, ts: datetime) -> None:
-        """Keep every service of an active incident frozen (D4)."""
+    def _renew(self, record: _Record, ts: datetime, *, skip: set[str] | None = None) -> None:
+        """Keep every service of an active incident frozen (D4).
+
+        With `skip` (one `tick`), services already renewed at `ts` are not renewed again, and
+        the ones renewed here are added to it.
+        """
         for service in record.service_set:
+            if skip is not None:
+                if service in skip:
+                    continue
+                skip.add(service)
             self._coordinator.freeze(service, ts)
 
     def _release(self, record: _Record) -> None:

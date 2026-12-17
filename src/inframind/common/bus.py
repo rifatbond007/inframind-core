@@ -33,7 +33,6 @@ _FIELD = "data"
 DEFAULT_MAXLEN = 100_000
 DEFAULT_DEDUP_TTL_S = 24 * 3600
 
-Handler = Callable[[Signal], Awaitable[None]]
 Model = TypeVar("Model", bound=BaseModel)
 ModelHandler = Callable[[Any], Awaitable[None]]
 

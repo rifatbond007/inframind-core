@@ -2,21 +2,18 @@
 
 Groups anomalies into incidents and tracks their lifecycle.
 
-## Built (P4, minimal)
+## Built (P4, P4b)
 
-- `tracker.py` — `IncidentTracker`: one open incident per service; opens on the first anomaly
-  (and freezes the baselines), resolves after a quiet cooldown (and unfreezes).
+- `tracker.py` — `IncidentTracker`: groups anomalies into incidents (freezing the baselines on
+  open), resolves after a quiet cooldown (and unfreezes).
+- `window.py` — window grouping: an anomaly joins an open incident with its service, or within
+  `window_s` of its last anomaly.
+- `fingerprint.py` — the incident fingerprint, fixed at open, for downstream deduplication.
+- `state_machine.py` — the `open -> acknowledged -> resolved | expired` lifecycle.
+- `config.py` — `CorrelationParams` and `INFRAMIND_CORRELATION_*` overrides
+  (`INFRAMIND_CORRELATION_ENABLED=false` is the `no-correlation` ablation).
 - `worker.py` — `CorrelationWorker`: `stream:signals` in, detection and tracker, `stream:incidents`
   out. Run with `python -m inframind.correlation.worker`.
-
-## Will be added in P4b
-
-- `window.py` — sliding-window grouping across services.
-- `fingerprint.py` — incident fingerprint (deduplication).
-- `state_machine.py` — the full `open -> acknowledged -> resolved/expired` lifecycle.
-
-One burst on the frontend lifted CPU on six services and opened six incidents; grouping them is
-the first job of P4b.
 
 ## Owner
 

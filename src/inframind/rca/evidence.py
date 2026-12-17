@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from inframind.common.anomaly import Anomaly
 from inframind.common.ids import new_ulid
-from inframind.common.signal import UNKNOWN_SERVICE, normalise_service
+from inframind.common.signal import require_known_service
 
 from .change_correlation import ChangeEvent
 
@@ -51,10 +51,7 @@ class Candidate(BaseModel):
     @field_validator("service")
     @classmethod
     def _service_canonical(cls, v: str) -> str:
-        service = normalise_service(v)
-        if service == UNKNOWN_SERVICE:
-            raise ValueError("service must not be empty or unknown")
-        return service
+        return require_known_service(v)
 
 
 #: Event detectors: they fire on a discrete event and keep no baseline to cite (D29).
@@ -135,6 +132,30 @@ def build_evidence(
         )
 
     return evidence[: max_log_lines * 2] if max_log_lines else evidence
+
+
+def scored_candidate(
+    bundle: CandidateBundle,
+    *,
+    window: tuple[datetime, datetime],
+    score: float,
+    change_term: float,
+    confidence: float,
+) -> Candidate:
+    """Build `bundle`'s evidence (D15) and return it as a scored `Candidate`.
+
+    Both rankers end each candidate here, so the evidence a candidate carries never depends on
+    which ranker scored it.
+    """
+    evidence = build_evidence(bundle, window=window)
+    return Candidate(
+        service=bundle.service,
+        score=score,
+        depth=bundle.depth,
+        change_correlation=change_term,
+        confidence=confidence,
+        evidence=evidence,
+    )
 
 
 def anomalies_by_service(anomalies: Sequence[Anomaly]) -> dict[str, list[Anomaly]]:

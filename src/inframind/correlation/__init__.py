@@ -1,6 +1,6 @@
 """Correlation: group anomalies into incidents and drive the baseline freeze.
 
-P4 ships a minimal per-service ``IncidentTracker`` and the ``CorrelationWorker`` that runs the
-"Detection + Correlation" stage. Windows, fingerprint deduplication and the full state machine
-are P4b.
+``IncidentTracker`` groups anomalies across services into incidents (time window, fingerprint
+deduplication, the open/resolved state machine; standard 06c) and renews the D4 baseline freeze
+while one is open. ``CorrelationWorker`` runs the "Detection + Correlation" stage.
 """

@@ -10,7 +10,6 @@ the level, and a few structured fields, per the Signal contract.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import re
@@ -26,6 +25,7 @@ from inframind.common import stream_keys
 from inframind.common.bus import publish
 from inframind.common.collector_state import CollectorState, MemoryState, State
 from inframind.common.exceptions import BusError
+from inframind.common.lifecycle import poll_until_stopped
 from inframind.common.logging import get_logger
 from inframind.common.redact import redact
 from inframind.common.signal import (
@@ -260,10 +260,7 @@ class LokiCollector:
     async def run(self, stop: asyncio.Event) -> None:
         """Poll until `stop` is set. Never raises on backend or bus failures."""
         log.info("collector_started", backend="loki", interval_s=self._interval_s)
-        while not stop.is_set():
-            await self.poll_once()
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=self._interval_s)
+        await poll_until_stopped(self.poll_once, stop, self._interval_s)
 
     async def _fetch(self, start_ns: int, end_ns: int) -> list[dict[str, Any]]:
         params: dict[str, str | int] = {

@@ -133,7 +133,7 @@ Before any claim of "done":
 
 1. `make lint` — ruff + mypy clean.
 2. `make test` — unit tests pass.
-3. `make e2e` — e2e (when the testbed is up; otherwise skipped).
+3. `make test-all` — adds integration/e2e (each skips when its backend is not up).
 4. `pre-commit run --all-files` — clean.
 5. `docs/PROGRESS.md` updated.
 

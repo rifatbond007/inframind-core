@@ -50,10 +50,12 @@ from ..scoring import default_scorer
 from ..soak import SOAK_METHOD
 from .replay import (
     ReplayTrace,
+    TraceCache,
+    baseline_problem,
     has_signals,
     make_run_id,
+    raw_meta,
     replay_run,
-    replay_trace,
 )
 
 log = get_logger(__name__)
@@ -273,29 +275,23 @@ def _no_fault(spec: ScenarioSpec, fixture_dir: Path, repeat: int) -> bool:
     (dev-02's container-kill, D26). Scoring it would credit or blame a method for a fault
     that did not happen, so it yields no row, even if the scenario is unblocked later.
     """
-    import json
-
-    meta_path = fixture_dir / "meta.json"
-    if not meta_path.exists() or json.loads(meta_path.read_text()).get("fault_injected", True):
+    if raw_meta(fixture_dir).get("fault_injected", True):
         return False
     log.warning("fixture_no_fault", scenario_id=spec.scenario_id, repeat=repeat)
     return True
 
 
-def _dirty_baseline(spec: ScenarioSpec, fixture_dir: Path, repeat: int) -> bool:
+def _dirty_baseline(
+    spec: ScenarioSpec, fixture_dir: Path, repeat: int, traces: TraceCache | None = None
+) -> bool:
     """True (and logged) when a live recording's baseline cannot be scored (`baseline_problem`).
 
     Only live recordings are checked (`recorded_live` in `meta.json`); a dirty one yields no
     row, so the report's coverage shows the gap instead of a contaminated score.
     """
-    import json
-
-    from .replay import baseline_problem
-
-    meta_path = fixture_dir / "meta.json"
-    if not meta_path.exists() or not json.loads(meta_path.read_text()).get("recorded_live"):
+    if not raw_meta(fixture_dir).get("recorded_live"):
         return False
-    problem = baseline_problem(replay_trace(fixture_dir, params=EvalParams()))
+    problem = baseline_problem((traces or TraceCache()).get(fixture_dir, params=EvalParams()))
     if problem:
         log.warning(
             "fixture_dirty_baseline",
@@ -319,6 +315,7 @@ def _run_ablations(
     seed: int,
     repeat: int,
     infra_row: ResultRow,
+    traces: TraceCache | None = None,
 ) -> list[ResultRow]:
     """Replay one fixture once per ablation (standard 10.6). One row per ablation.
 
@@ -353,6 +350,7 @@ def _run_ablations(
             params=params,
             rca_params=ranker_params_for(name, rca=RCAParams()),
             correlation_params=correlation_params_for(name, base=CorrelationParams()),
+            traces=traces,
         )
         if is_no_llm(name) and _ranking(row) != _ranking(infra_row):
             raise D1InvariantError(
@@ -397,7 +395,8 @@ def _run_one(
             fixture_dir=str(fixture_dir),
         )
         return []
-    if _no_fault(spec, fixture_dir, repeat) or _dirty_baseline(spec, fixture_dir, repeat):
+    traces = TraceCache()  # one replay per distinct input across this repeat's rows
+    if _no_fault(spec, fixture_dir, repeat) or _dirty_baseline(spec, fixture_dir, repeat, traces):
         return []
 
     run_id = make_run_id(spec=spec, seed=seed, repeat=repeat, method=method)
@@ -411,6 +410,7 @@ def _run_one(
         seed=seed,
         repeat=repeat,
         params=params,
+        traces=traces,
     )
     rows = [infra_row]
 
@@ -423,11 +423,12 @@ def _run_one(
                 seed=seed,
                 repeat=repeat,
                 infra_row=infra_row,
+                traces=traces,
             )
         )
 
     if run_baselines:
-        trace = replay_trace(fixture_dir, params=params)
+        trace = traces.get(fixture_dir, params=params)
         rows.extend(
             _run_baselines(
                 spec=spec,
@@ -547,6 +548,89 @@ def _record_live(specs: Sequence[ScenarioSpec], params: EvalParams) -> int:
     return 0
 
 
+def _run_set(
+    scenario_set: str, args: argparse.Namespace, params: EvalParams
+) -> int | list[ResultRow]:
+    """Plan, record or replay one scenario set.
+
+    Returns an exit code when the whole run must stop there (an error, or the soak run's own
+    result), else the replayed rows (empty for a dry run or a recording).
+    """
+    try:
+        specs = load_set(scenario_set)
+    except ScenarioError as e:
+        log.error("scenario_load_failed", scenario_set=scenario_set, error=str(e))
+        return 2
+
+    if args.scenario:
+        specs = [s for s in specs if s.scenario_id in set(args.scenario)]
+    runnable_specs = runnable(specs)
+    blocked_count = len(specs) - len(runnable_specs)
+    log.info(
+        "scenario_set_loaded",
+        scenario_set=scenario_set,
+        total=len(specs),
+        runnable=len(runnable_specs),
+        blocked=blocked_count,
+    )
+
+    if args.live and args.dry_run:  # the recording plan; no kubectl, no Redis
+        _print_live_plan(specs, params)
+        return []
+
+    if args.live:  # recording skips blocked scenarios (logged) rather than refusing
+        code = _record_live(specs, params)
+        if code:
+            return code
+        return []
+
+    if args.soak:
+        if args.dry_run:
+            for spec in specs:
+                print(f"  {spec.scenario_id}  [soak]  {spec.duration_s:g} s fault-free")
+            return []
+        return _run_soak(runnable_specs, params)
+
+    if blocked_count and not params.allow_blocked:
+        log.error(
+            "blocked_scenarios_present",
+            count=blocked_count,
+            hint="set INFRAMIND_EVAL_ALLOW_BLOCKED=1 to record blocked rows",
+        )
+        return 3
+
+    if args.dry_run:
+        for spec in specs:
+            print(f"  {spec.scenario_id}  [{spec.status}]  {spec.fault_type}")
+        return []
+
+    return _replay_specs(specs, args, params)
+
+
+def _replay_specs(
+    specs: Sequence[ScenarioSpec], args: argparse.Namespace, params: EvalParams
+) -> int | list[ResultRow]:
+    """Replay every repeat of `specs`; exit code 7 if a run breaks the D1 invariant."""
+    all_rows: list[ResultRow] = []
+    for spec in specs:
+        if spec.is_blocked and not params.allow_blocked:
+            continue
+        for repeat in range(params.repeats):
+            try:
+                rows = _run_one(
+                    spec=spec,
+                    params=params,
+                    repeat=repeat,
+                    run_baselines=params.run_baselines and not args.no_baselines,
+                    run_ablations=args.ablation,
+                )
+            except D1InvariantError as e:
+                log.error("d1_invariant_violated", error=str(e))
+                return 7
+            all_rows.extend(rows)
+    return all_rows
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the eval. Returns the process exit code."""
     args = parse_args(argv)
@@ -563,70 +647,10 @@ def main(argv: list[str] | None = None) -> int:
 
     all_rows: list[ResultRow] = []
     for scenario_set in sets:
-        try:
-            specs = load_set(scenario_set)
-        except ScenarioError as e:
-            log.error("scenario_load_failed", scenario_set=scenario_set, error=str(e))
-            return 2
-
-        if args.scenario:
-            specs = [s for s in specs if s.scenario_id in set(args.scenario)]
-        runnable_specs = runnable(specs)
-        blocked_count = len(specs) - len(runnable_specs)
-        log.info(
-            "scenario_set_loaded",
-            scenario_set=scenario_set,
-            total=len(specs),
-            runnable=len(runnable_specs),
-            blocked=blocked_count,
-        )
-
-        if args.live and args.dry_run:  # the recording plan; no kubectl, no Redis
-            _print_live_plan(specs, params)
-            continue
-
-        if args.live:  # recording skips blocked scenarios (logged) rather than refusing
-            code = _record_live(specs, params)
-            if code:
-                return code
-            continue
-
-        if args.soak:
-            if args.dry_run:
-                for spec in specs:
-                    print(f"  {spec.scenario_id}  [soak]  {spec.duration_s:g} s fault-free")
-                continue
-            return _run_soak(runnable_specs, params)
-
-        if blocked_count and not params.allow_blocked:
-            log.error(
-                "blocked_scenarios_present",
-                count=blocked_count,
-                hint="set INFRAMIND_EVAL_ALLOW_BLOCKED=1 to record blocked rows",
-            )
-            return 3
-
-        if args.dry_run:
-            for spec in specs:
-                print(f"  {spec.scenario_id}  [{spec.status}]  {spec.fault_type}")
-            continue
-
-        for spec in specs:
-            if spec.is_blocked and not params.allow_blocked:
-                continue
-            for repeat in range(params.repeats):
-                try:
-                    rows = _run_one(
-                        spec=spec,
-                        params=params,
-                        repeat=repeat,
-                        run_baselines=params.run_baselines and not args.no_baselines,
-                        run_ablations=args.ablation,
-                    )
-                except D1InvariantError as e:
-                    log.error("d1_invariant_violated", error=str(e))
-                    return 7
-                all_rows.extend(rows)
+        outcome = _run_set(scenario_set, args, params)
+        if isinstance(outcome, int):
+            return outcome
+        all_rows.extend(outcome)
 
     if args.dry_run or args.live:
         return 0

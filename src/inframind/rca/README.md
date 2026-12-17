@@ -12,16 +12,12 @@ Graph-guided, deterministic root cause analysis. **Core contribution.**
 - `rank.py` — weighted score formula `w1*severity + w2*earliest + w3*depth + w4*change` (standard 06.4).
 - `rank_pagerank.py` — MicroRCA-style personalised PageRank sensitivity analysis (standard 06.5).
 - `change_correlation.py` — K8s change correlation as the `w4` term (D22 / standard 14).
+- `change_watcher.py` — the in-process K8s list-then-watch that turns rollouts and config
+  changes into `ChangeEvent`s for `w4` (D22, standard 14); `inframind.main` builds and runs it.
 - `worker.py` — `RCAWorker` consuming `stream:graph-updates` + `stream:incidents` via
   `TypedStreamConsumer`. Runs the live `analyse()` pipeline; emits ranked candidates.
 
 Run with ``python -m inframind.rca.worker``.
-
-## Deferred
-
-- The K8s change watcher (`change_watcher.py`) lands with P8 packaging — the worker
-  currently accepts `change_events` as an injected `Sequence[ChangeEvent]`. See
-  `rca/worker.py:107` and standard 14 for the contract.
 
 ## Hard rules
 

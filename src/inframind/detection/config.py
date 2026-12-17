@@ -16,9 +16,9 @@ from inframind.common.config import _seconds, load_prefixed
 
 T = TypeVar("T")
 
-# `load_prefixed`, `_cast` and `_seconds` now live in `common/config.py` so the `rca` layer can
-# use them without importing `detection` (module DAG). They are re-exported here because the
-# detection tests and the repo-metadata test import them from this module.
+# `load_prefixed` and `_seconds` live in `common/config.py` so the `rca` layer can use them
+# without importing `detection` (module DAG). They are re-exported here because the detection
+# tests and the repo-metadata test import them from this module.
 
 
 @dataclass(frozen=True)

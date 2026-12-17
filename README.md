@@ -8,7 +8,7 @@ When a fault hits a Kubernetes microservice app, InfraMind says **which service 
 
 ## Status
 
-**Phase P0 — Repo & tooling setup.** No functional code yet. See `docs/PROGRESS.md` for the phase plan and `CLAUDE.md` for the locked design decisions.
+The full pipeline (ingestion, detection, correlation, RCA, LLM, alerting, storage, API), the evaluation harness and the Helm chart are built. See `docs/PROGRESS.md` for the current phase and open work, and `CLAUDE.md` for the locked design decisions.
 
 ## Quickstart
 
@@ -129,7 +129,7 @@ e.g. `add-collector`, `phase-gates`, `commit-protocol`, `run-evaluation`,
 - `docs/decision-tree.md` — locked decisions (WHAT and WHY), change log (ADR-lite), and proposal deltas — single source of truth.
 - `docs/surface-map.md` — signals-in / incidents-out / env keys / upstream contract.
 - `docs/AGENT_WORKFLOW.md` — how agents, skills, and standards relate (read before delegating work).
-- `docs/standards/` — engineering conventions handbook. 12 numbered files (project structure, Python, signal schema, collectors, detectors, RCA, LLM, commits, testbed, evaluation, Helm, paper) + a README index. Pairs with `.claude/skills/`.
+- `docs/standards/` — engineering conventions handbook. 15 numbered files plus 06b and 06c (project structure, Python, signal schema, collectors, detectors, RCA, storage and alerting, correlation, LLM, commits, testbed, evaluation, Helm, paper, service graph, change correlation, enforcement hooks) + a README index. Pairs with `.claude/skills/`.
 - `docs/ARCHITECTURE.md` — five-stage pipeline overview.
 - `docs/REPO_LAYOUT.md` — what each directory is for.
 - `docs/CONTRIBUTING.md` — branching, commits, PR workflow.

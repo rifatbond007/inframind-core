@@ -87,20 +87,14 @@ class ReplayResult:
     false_positive: bool
     top_anomaly_ts: datetime | None = field(default=None, repr=False)
 
-    def as_tuple(self) -> tuple[bool, tuple[str, ...], float | None, bool, datetime | None]:
-        """Tuple form, for callers that want to destructure without naming fields."""
-        return (
-            self.detected,
-            self.ranked,
-            self.detection_latency_s,
-            self.false_positive,
-            self.top_anomaly_ts,
-        )
 
-
-#: A recording's signals: gzip-compressed (live recordings, committed) or plain (tests).
 #: The change events file a live recording writes (`runner/live.py`, D22).
 CHANGES_JSON = "changes.json"
+#: A recording's provenance (`FixtureMeta`: onset, window, `fault_injected`, `recorded_live`).
+META_JSON = "meta.json"
+#: The service-graph snapshot taken at the end of a recording.
+GRAPH_JSON = "graph.json"
+#: A recording's signals: gzip-compressed (live recordings, committed) or plain (tests).
 
 SIGNALS_GZ = "signals.ndjson.gz"
 SIGNALS_PLAIN = "signals.ndjson"
@@ -110,6 +104,12 @@ def signals_file(fixture_dir: Path) -> Path:
     """The signals file of `fixture_dir`: the `.gz` one if present, else the plain one."""
     compressed = fixture_dir / SIGNALS_GZ
     return compressed if compressed.exists() else fixture_dir / SIGNALS_PLAIN
+
+
+def raw_meta(fixture_dir: Path) -> dict[str, Any]:
+    """`meta.json` of `fixture_dir` as a plain dict; empty when the fixture has none."""
+    path = fixture_dir / META_JSON
+    return json.loads(path.read_text()) if path.exists() else {}
 
 
 def has_signals(fixture_dir: Path) -> bool:
@@ -254,9 +254,9 @@ def replay_trace(
     """Run detection and correlation over one fixture, exactly as the live worker does."""
     correlation_params = correlation_params or CorrelationParams()
     signals = replay_signals(signals_file(fixture_dir))
-    graph = load_graph_snapshot(fixture_dir / "graph.json")
+    graph = load_graph_snapshot(fixture_dir / GRAPH_JSON)
     window_s = float(params.detect_window_s)
-    meta_path = fixture_dir / "meta.json"
+    meta_path = fixture_dir / META_JSON
     if meta_path.exists():
         from ..schema import FixtureMeta
 
@@ -285,6 +285,35 @@ def replay_trace(
         noise_incidents=[i for i in incidents if i.id not in live],
         change_events=load_change_events(fixture_dir / CHANGES_JSON),
     )
+
+
+class TraceCache:
+    """Memoises `replay_trace` across the runs of one fixture repeat.
+
+    The dirty-baseline check, the infra row, the ablations and the baselines all replay the
+    same fixture; with equal inputs (the fixture, `detect_window_s` and the correlation
+    params) the trace is equal, and nothing downstream mutates it. Scope one cache to one
+    fixture repeat so a re-recorded fixture is never served stale.
+    """
+
+    def __init__(self) -> None:
+        self._traces: dict[tuple[Path, float, CorrelationParams], ReplayTrace] = {}
+
+    def get(
+        self,
+        fixture_dir: Path,
+        *,
+        params: EvalParams,
+        correlation_params: CorrelationParams | None = None,
+    ) -> ReplayTrace:
+        """Return `replay_trace(fixture_dir, ...)`, computing it once per distinct input."""
+        correlation_params = correlation_params or CorrelationParams()
+        key = (Path(fixture_dir), float(params.detect_window_s), correlation_params)
+        if key not in self._traces:
+            self._traces[key] = replay_trace(
+                fixture_dir, params=params, correlation_params=correlation_params
+            )
+        return self._traces[key]
 
 
 def detect_incidents(
@@ -340,15 +369,18 @@ def replay_run(
     rca_params: RCAParams | None = None,
     correlation_params: CorrelationParams | None = None,
     on_llm_summary: OnLLMSummary | None = None,
+    traces: TraceCache | None = None,
 ) -> ResultRow:
     """Replay one fixture through detection → correlation → ranking, return a scored row.
 
     The pipeline is built from the SAME detector / tracker / ranker modules a live run uses;
     replays are not stubs. Detection runs in-process, correlation in-process, ranking
-    in-process. The bus is never touched.
+    in-process. The bus is never touched. `traces` shares one replay across a fixture's runs.
     """
     rca_params = rca_params or RCAParams()
-    trace = replay_trace(fixture_dir, params=params, correlation_params=correlation_params)
+    trace = (traces or TraceCache()).get(
+        fixture_dir, params=params, correlation_params=correlation_params
+    )
     incidents = trace.incidents
 
     detected = bool(incidents)
@@ -474,6 +506,7 @@ __all__ = [
     "ReplayResult",
     "ReplayTrace",
     "Scorer",
+    "TraceCache",
     "baseline_problem",
     "compute_fault_window",
     "detect_incidents",

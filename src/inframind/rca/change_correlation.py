@@ -11,12 +11,13 @@ The `w4` term is one of four in the score formula; see `rank.py` and standard 06
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from inframind.common.signal import UNKNOWN_SERVICE, normalise_service
+from inframind.common.signal import normalise_service, require_known_service
+from inframind.common.validation import as_aware_utc
 
 ChangeKind = Literal[
     "deployment_rollout",
@@ -49,17 +50,12 @@ class ChangeEvent(BaseModel):
     @field_validator("service")
     @classmethod
     def _service_canonical(cls, v: str) -> str:
-        service = normalise_service(v)
-        if service == UNKNOWN_SERVICE:
-            raise ValueError("service must not be empty or unknown")
-        return service
+        return require_known_service(v)
 
     @field_validator("occurred_at")
     @classmethod
     def _aware_utc(cls, v: datetime) -> datetime:
-        if v.tzinfo is None or v.utcoffset() is None:
-            raise ValueError("occurred_at must be timezone-aware")
-        return v.astimezone(UTC)
+        return as_aware_utc(v, "occurred_at must be timezone-aware")
 
 
 def change_correlation(

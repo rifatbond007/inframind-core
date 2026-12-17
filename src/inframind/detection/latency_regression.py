@@ -14,12 +14,11 @@ from __future__ import annotations
 import statistics
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime
 
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal, SignalType, Source
 
-from .base import FrozenServices, LastSeen
+from .base import FreezeMixin, FrozenServices, LastSeen
 from .config import LatencyParams
 
 _MIN_MEDIAN_MS = 0.001
@@ -31,7 +30,7 @@ class _Service:
     run: int = 0
 
 
-class LatencyRegressionDetector:
+class LatencyRegressionDetector(FreezeMixin):
     """Per-service p95 regression against a rolling-median baseline."""
 
     name = "latency_regression"
@@ -89,15 +88,3 @@ class LatencyRegressionDetector:
                 "frozen": self._frozen.is_frozen(signal.service),
             },
         )
-
-    def freeze(self, service: str, ts: datetime) -> None:
-        """Stop learning `service`'s baseline; scoring continues."""
-        self._frozen.freeze(service)
-
-    def unfreeze(self, service: str) -> None:
-        """Resume learning `service`'s baseline."""
-        self._frozen.unfreeze(service)
-
-    def is_frozen(self, service: str) -> bool:
-        """Return whether `service`'s baseline is frozen."""
-        return self._frozen.is_frozen(service)

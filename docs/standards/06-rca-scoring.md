@@ -114,17 +114,19 @@ The same `(graph, anomaly_set)` produces the same score, regardless of the LLM v
 ## 6.8 Tests
 
 ```
-tests/unit/rca/test_graph.py
+tests/unit/rca/test_graph_apply.py
+tests/unit/rca/test_graph_snapshot.py
 tests/unit/rca/test_walk.py
 tests/unit/rca/test_rank.py
-tests/integration/test_rca_e2e.py
+tests/integration/test_evaluation_replay.py
 ```
 
-- `test_graph.py` — known topology, known symptom; walk returns the expected set.
+- `test_graph_apply.py` — `apply_update` weights, the min-observations gate, decay and pruning.
+- `test_graph_snapshot.py` — snapshot round-trip; a corrupt snapshot cold-starts, never crashes.
 - `test_walk.py` — `max_depth` truncation works; cycles don't loop.
 - `test_rank.py` — a frozen `Incident` produces a frozen ranking. Bumping the ranker
   deliberately breaks the test, which is the point — reviewers see the diff in the PR.
-- `test_rca_e2e.py` — synthetic fault on the live testbed; ranking is correct.
+- `test_evaluation_replay.py` — recorded fixtures replayed end to end, no cluster; ranking is scored.
 
 ## 6.9 Hard rules
 

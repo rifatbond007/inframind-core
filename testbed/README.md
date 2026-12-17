@@ -5,7 +5,7 @@ P5 ranks over the trace-derived service graph, P7 injects faults into it.
 **If the testbed is not green, no later phase is green.**
 
 This runbook is the operational entry point. The authority is
-[`docs/standards/09-testbed-ops.md`](../standards/09-testbed-ops.md). If they
+[`docs/standards/09-testbed-ops.md`](../docs/standards/09-testbed-ops.md). If they
 disagree, the standard wins.
 
 ## 1. Layout
@@ -181,7 +181,7 @@ landed on `dev-rifat`; rows from those slices apply today.**
 | [S5] `make observe-fault` | `FAIL: NetworkChaos needs kernel modules not loaded on this host` (or `describe` shows `AllInjected False`, `unable to flush ip sets`, and `kubectl delete` of the CR hangs) | The host kernel lacks `sch_netem` / `ip_set_hash_*`; kind shares the host kernel | `sudo modprobe sch_netem ip_set_hash_ipport ip_set_hash_net`, then persist via `/etc/modules-load.d/`. |
 | [S5] `make smoke-testbed` | C6 prom fails: no new frontend pod after 90s | The pod-kill CR fires once on apply and was not reconciled (see the Chaos Mesh row above), or the chaos-daemon is down | `kubectl -n chaos-testing describe podchaos boutique-frontend-pod-kill` (look for `Injected`); `kubectl -n chaos-mesh get pods`. |
 
-For deeper landmines, read [`docs/standards/09-testbed-ops.md`](../standards/09-testbed-ops.md) §9.4 in full.
+For deeper landmines, read [`docs/standards/09-testbed-ops.md`](../docs/standards/09-testbed-ops.md) §9.4 in full.
 
 ## 7. Memory profiles
 
@@ -239,10 +239,10 @@ Things to know:
 
 ## 8. Cross-reference
 
-- Standard: [`docs/standards/09-testbed-ops.md`](../standards/09-testbed-ops.md) — the authority
-- Phase gate: [`.claude/skills/phase-gates/SKILL.md`](../skills/phase-gates/SKILL.md) — the P1 → P2 checklist
-- D-decisions: [`docs/decision-tree.md`](../decision-tree.md) — D5 (Online Boutique), D21 (service graph contract), D22 (K8s change watcher), D23 (`scripts/`), D24 (pre-commit hooks)
-- Testbed engineer agent: [`.claude/agents/build/testbed-engineer.md`](../agents/build/testbed-engineer.md) — owned scope
+- Standard: [`docs/standards/09-testbed-ops.md`](../docs/standards/09-testbed-ops.md) — the authority
+- Phase gate: [`.claude/skills/phase-gates/SKILL.md`](../.claude/skills/phase-gates/SKILL.md) — the P1 → P2 checklist
+- D-decisions: [`docs/decision-tree.md`](../docs/decision-tree.md) — D5 (Online Boutique), D21 (service graph contract), D22 (K8s change watcher), D23 (`scripts/`), D24 (pre-commit hooks)
+- Testbed engineer agent: [`.claude/agents/build/testbed-engineer.md`](../.claude/agents/build/testbed-engineer.md) — owned scope
 
 ## 9. Known risks (design review, 2026-10-11)
 

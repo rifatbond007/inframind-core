@@ -18,6 +18,7 @@ from inframind.alerting import AlertRouter
 from inframind.api.alertmanager import router as alertmanager_router
 from inframind.api.change_events import router as change_events_router
 from inframind.api.incidents import router as incidents_router
+from inframind.common.lifecycle import redis_url
 from inframind.common.logging import configure_logging, get_logger
 
 logger = get_logger(__name__)
@@ -142,7 +143,7 @@ def main() -> None:
             pool = None
 
         app = create_app(
-            Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0")),
+            Redis.from_url(redis_url()),
             webhook_secret=os.environ.get("INFRAMIND_ALERT_WEBHOOK_SECRET", ""),
             postgres_pool=pool,
             # No AlertRouter here: alerts are dispatched by the rca process, next to the

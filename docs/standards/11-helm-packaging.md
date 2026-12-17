@@ -37,9 +37,9 @@ deploy/helm/inframind/
 
 **Four Deployments, not seven (D27).** `standard 11` historically listed a
 `deployment-llm.yaml` and a `deployment-alerting.yaml` alongside the five
-stage Deployments. Those two are **deferred**: alerting runs inside the `api`
-process as `api.app.AlertRouter`, and the LLM explainer runs inside the `rca`
-worker as a synchronous `llm.explain()` call. See
+stage Deployments. Those two are **deferred**: per D28, the alert router and the
+LLM explainer both run in-process in `inframind.main` (the `rca` container), next
+to the ranking they describe. See
 [D27-InProcessAlertingLlm](../decision-tree.md#d27-inprocessalertingllm-alerting-and-the-llm-explainer-stay-in-process).
 
 One `Deployment` per pipeline stage keeps the failure domains separate. A

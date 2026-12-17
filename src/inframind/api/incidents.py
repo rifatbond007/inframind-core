@@ -9,12 +9,15 @@ edge.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any
 
+import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from inframind.api.deps import get_actor, require_pool
 from inframind.storage import (
+    IncidentDetail,
     StorageUnavailable,
     get_incident,
     list_incidents,
@@ -23,11 +26,11 @@ from inframind.storage import (
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
 
-PoolDep = Annotated[Any, Depends(require_pool)]
+PoolDep = Annotated[asyncpg.Pool, Depends(require_pool)]
 
 
-def _incident_response(detail: Any) -> dict[str, Any]:
-    """Serialise an `IncidentDetail` for JSON. `primary` is the top candidate or None."""
+def _incident_response(detail: IncidentDetail) -> dict[str, Any]:
+    """Serialise an incident detail for JSON. `primary` is the top candidate or None."""
     incident = detail.incident
     return {
         "id": incident.id,
@@ -45,7 +48,7 @@ def _incident_response(detail: Any) -> dict[str, Any]:
         "primary": detail.primary.service if detail.primary else None,
         # The LLM explanation of the ranking (D1: presentation only), or the deterministic
         # template when no LLM answer was usable; None until the first alert is sent.
-        "summary_text": getattr(detail, "summary_text", None),
+        "summary_text": detail.summary_text,
         "alerts": [
             {
                 "id": a.id,
@@ -54,7 +57,7 @@ def _incident_response(detail: Any) -> dict[str, Any]:
                 "sink_status": a.sink_status,
                 "sent_at": a.sent_at,
             }
-            for a in getattr(detail, "alerts", [])
+            for a in detail.alerts
         ],
     }
 
@@ -64,12 +67,20 @@ async def list_route(
     request: Request,
     state_filter: Annotated[str | None, Query(alias="state")] = None,
     service: Annotated[str | None, Query()] = None,
-    since: Annotated[str | None, Query()] = None,
+    since: Annotated[datetime | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     cursor: Annotated[str | None, Query()] = None,
     pool: PoolDep = None,
 ) -> dict[str, Any]:
-    """Paginated incident list. Returns `{items, next_cursor}`."""
+    """Paginated incident list. Returns `{items, next_cursor}`.
+
+    `since` is a timezone-aware ISO 8601 timestamp (422 otherwise, as on `/change-events`).
+    """
+    if since is not None and since.tzinfo is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="since must carry a timezone",
+        )
     try:
         items, next_cursor = await list_incidents(
             pool,

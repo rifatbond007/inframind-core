@@ -61,6 +61,8 @@ class FakeDetail:
         self.candidates = candidates or []
         self.primary = self.candidates[0] if self.candidates else None
         self.evidence_by_candidate = {}
+        self.summary_text = None
+        self.alerts = []
 
 
 class FakeListItem:
@@ -130,6 +132,29 @@ async def test_list_forwards_query_params_to_storage(client: httpx.AsyncClient) 
     assert kwargs["service"] == "frontend"
     assert kwargs["limit"] == 10
     assert kwargs["cursor"] == "inc_000"
+
+
+async def test_list_parses_since_into_an_aware_datetime(client: httpx.AsyncClient) -> None:
+    """`since` reaches storage as a datetime: Postgres refuses a string for TIMESTAMPTZ."""
+    mock = AsyncMock(return_value=([], None))
+    with patch("inframind.api.incidents.list_incidents", mock):
+        resp = await client.get("/incidents", params={"since": "2026-10-20T12:00:00+00:00"})
+
+    assert resp.status_code == 200
+    assert mock.call_args.kwargs["since"] == datetime(2026, 10, 20, 12, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("since", ["2026-10-20T12:00:00", "yesterday"])
+async def test_list_rejects_a_naive_or_malformed_since(
+    client: httpx.AsyncClient, since: str
+) -> None:
+    """Like `/change-events`: a timestamp without a timezone, or not a timestamp, is a 422."""
+    mock = AsyncMock(return_value=([], None))
+    with patch("inframind.api.incidents.list_incidents", mock):
+        resp = await client.get("/incidents", params={"since": since})
+
+    assert resp.status_code == 422
+    mock.assert_not_called()
 
 
 async def test_list_503_when_storage_unavailable(client: httpx.AsyncClient) -> None:

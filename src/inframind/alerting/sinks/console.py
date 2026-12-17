@@ -9,13 +9,11 @@ to query Postgres.
 from __future__ import annotations
 
 import json
-from typing import Literal
 
 from inframind.common.ids import new_ulid
 from inframind.common.logging import get_logger
 
-ChannelName = Literal["console", "webhook", "slack", "email"]
-SinkStatus = Literal["delivered", "queued", "failed"]
+from .types import ChannelName, SinkStatus
 
 logger = get_logger(__name__)
 

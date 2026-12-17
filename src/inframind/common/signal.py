@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import re
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
@@ -12,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .ids import new_ulid
 from .logging import get_logger
+from .validation import as_aware_utc, json_safe_attrs, reject_epoch
 
 log = get_logger(__name__)
 
@@ -59,6 +59,14 @@ def normalise_service(name: str) -> str:
     return cleaned or UNKNOWN_SERVICE
 
 
+def require_known_service(name: str) -> str:
+    """Return `normalise_service(name)`; raise `ValueError` if that is `unknown`."""
+    service = normalise_service(name)
+    if service == UNKNOWN_SERVICE:
+        raise ValueError("service must not be empty or unknown")
+    return service
+
+
 def service_from_pod(pod: str) -> str:
     """Return the canonical service name for a pod.
 
@@ -90,16 +98,12 @@ class Signal(BaseModel):
     @field_validator("ts", mode="before")
     @classmethod
     def _ts_is_datetime_or_iso(cls, v: Any) -> Any:
-        if isinstance(v, int | float):  # bool is an int subclass
-            raise ValueError("ts must be a datetime or ISO-8601 string, not an epoch number")
-        return v
+        return reject_epoch(v, "ts must be a datetime or ISO-8601 string, not an epoch number")
 
     @field_validator("ts")
     @classmethod
     def _ts_is_aware_utc(cls, v: datetime) -> datetime:
-        if v.tzinfo is None or v.utcoffset() is None:
-            raise ValueError("ts must be timezone-aware (use inframind.common.time.utcnow())")
-        return v.astimezone(UTC)
+        return as_aware_utc(v, "ts must be timezone-aware (use inframind.common.time.utcnow())")
 
     @field_validator("service")
     @classmethod
@@ -116,15 +120,7 @@ class Signal(BaseModel):
     @field_validator("attrs")
     @classmethod
     def _attrs_json_only(cls, v: dict[str, Any]) -> dict[str, Any]:
-        kept: dict[str, Any] = {}
-        for key, value in v.items():
-            try:
-                json.dumps(value, allow_nan=False)
-            except (TypeError, ValueError):
-                log.debug("attr_dropped_not_json", attr=str(key))
-                continue
-            kept[str(key)] = value
-        return kept
+        return json_safe_attrs(v, on_drop=lambda key: log.debug("attr_dropped_not_json", attr=key))
 
     @property
     def is_routable(self) -> bool:

@@ -11,7 +11,8 @@ This is the single command to rule them all. It brings up, in order:
 
 1. **`kind` cluster** — 1 control + 1 worker (`inframind`; context `kind-inframind`).
    The slim default targets 7-8 GiB hosts (see `testbed/README.md` §7). The
-   `make testbed-full` profile runs 1c2w on a 16+ GiB host.
+   `make testbed-full` profile (commented out in the Makefile; uncomment it on a 16+ GiB
+   host) runs 1c2w.
 2. **Helm — kube-prometheus-stack** — Prometheus + Alertmanager + Grafana.
 3. **Helm — Loki** — log storage with Promtail / Grafana Alloy.
 4. **Helm — Jaeger / OTel Collector** — distributed tracing.

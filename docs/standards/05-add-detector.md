@@ -39,6 +39,10 @@ worker calls.
   stops *learning* that service's baseline. It **keeps scoring** against the frozen baseline.
 - **`unfreeze(service)`** — called when the incident resolves. Learning resumes.
 
+A detector gets the `freeze` / `unfreeze` / `is_frozen` trio by subclassing
+`base.FreezeMixin` and holding a `FrozenServices` in `self._frozen`; it only has to check
+`self._frozen.is_frozen(service)` before learning.
+
 The freeze/unfreeze lifecycle is what makes the system correct under a sustained fault. Without
 it the fault slowly becomes "normal" and the detector silently stops firing. A test pins that
 failure (`test_unfrozen_detectors_absorb_a_sustained_fault`) so nobody mistakes it for a feature.
@@ -72,19 +76,12 @@ The real code is `src/inframind/detection/zscore.py`; this is its core.
 
 ```python
 def update(self, signal: Signal) -> Anomaly | None:
-    point = metric_point(signal)               # (metric, value) for a Prometheus metric, else None
-    if point is None:
+    # base.metric_sample: a Prometheus metric only, the redelivery guard (LastSeen), and for a
+    # counter the per-sample increase rather than the running total (CounterDeltas)
+    sample = metric_sample(signal, self._seen, self._counters)
+    if sample is None:
         return None
-    metric, value = point
-    key = (signal.service, metric)
-    if not self._seen.is_new(key, signal.ts):  # redelivery guard
-        return None
-    profile = profile_for(metric)
-    if profile.counter:                        # score the increase, not the running total
-        delta = self._counters.delta(key, value)
-        if delta is None:
-            return None
-        value = delta
+    key, metric, value = sample
     window = self._windows.setdefault(key, deque(maxlen=self._params.window))
     anomaly = self._score(signal, metric, value, window)   # always scored, even when frozen
     if not self._frozen.is_frozen(signal.service):         # D4: a frozen baseline does not learn
