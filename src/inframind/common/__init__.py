@@ -2,7 +2,6 @@
 
 * ``signal`` - the ``Signal`` Pydantic model every collector publishes.
 * ``bus`` - Redis Streams publish and the idempotent consumer-group reader.
-* ``stream_keys``, ``ids``, ``time``, ``logging``, ``exceptions`` - pinned keys and helpers.
-
-``config`` (pydantic-settings) lands with the first service that needs it.
+* ``stream_keys``, ``ids``, ``time``, ``logging``, ``exceptions``, ``config`` - pinned keys and
+  helpers.
 """

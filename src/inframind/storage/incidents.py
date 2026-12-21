@@ -34,7 +34,6 @@ from .db import StorageUnavailable
 logger = get_logger(__name__)
 
 IncidentState = Literal["open", "acknowledged", "resolved", "expired"]
-Severity = Literal["info", "warning", "critical"]
 
 
 def _to_jsonb(value: object) -> str | None:
@@ -174,48 +173,8 @@ async def write_incident(
                     """,
                 *_incident_record_args(incident, scenario_id),
             )
-            # Re-write the children unconditionally: the ranker is deterministic
-            # for one (graph, anomalies) input, so resync is idempotent.
-            await conn.execute(
-                "DELETE FROM candidates WHERE incident_id = $1",
-                incident.id,
-            )
-            for rank, candidate in enumerate(candidates, start=1):
-                await conn.execute(
-                    """
-                        INSERT INTO candidates (
-                            id, incident_id, service, score, depth, change_correlation,
-                            confidence, rank
-                        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                        """,
-                    candidate.id,
-                    incident.id,
-                    candidate.service,
-                    candidate.score,
-                    candidate.depth,
-                    candidate.change_correlation,
-                    candidate.confidence,
-                    rank,
-                )
-                for evidence in candidate.evidence:
-                    await conn.execute(
-                        """
-                            INSERT INTO evidence (
-                                id, candidate_id, kind, summary, ref, weight
-                            ) VALUES ($1, $2, $3, $4, $5, $6)
-                            """,
-                        evidence.id,
-                        candidate.id,
-                        evidence.kind,
-                        evidence.summary,
-                        evidence.ref,
-                        evidence.weight,
-                    )
-    except (
-        OSError,
-        asyncpg.PostgresError,
-        asyncpg.exceptions.IntegrityConstraintViolationError,
-    ) as e:
+            await _replace_candidates(conn, incident.id, candidates)
+    except (OSError, asyncpg.PostgresError) as e:
         logger.warning(
             "storage_write_failed",
             incident_id=incident.id,
@@ -223,6 +182,51 @@ async def write_incident(
             error_type=type(e).__name__,
         )
         raise StorageUnavailable(f"write_incident for {incident.id!r} failed: {e}") from e
+
+
+async def _replace_candidates(
+    conn: asyncpg.Connection, incident_id: str, candidates: Sequence[Candidate]
+) -> None:
+    """Rewrite `incident_id`'s candidate and evidence rows inside the caller's transaction.
+
+    Unconditional: the ranker is deterministic for one (graph, anomalies) input, so the
+    resync is idempotent.
+    """
+    await conn.execute(
+        "DELETE FROM candidates WHERE incident_id = $1",
+        incident_id,
+    )
+    for rank, candidate in enumerate(candidates, start=1):
+        await conn.execute(
+            """
+                INSERT INTO candidates (
+                    id, incident_id, service, score, depth, change_correlation,
+                    confidence, rank
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                """,
+            candidate.id,
+            incident_id,
+            candidate.service,
+            candidate.score,
+            candidate.depth,
+            candidate.change_correlation,
+            candidate.confidence,
+            rank,
+        )
+        for evidence in candidate.evidence:
+            await conn.execute(
+                """
+                    INSERT INTO evidence (
+                        id, candidate_id, kind, summary, ref, weight
+                    ) VALUES ($1, $2, $3, $4, $5, $6)
+                    """,
+                evidence.id,
+                candidate.id,
+                evidence.kind,
+                evidence.summary,
+                evidence.ref,
+                evidence.weight,
+            )
 
 
 async def transition_incident(
@@ -235,10 +239,11 @@ async def transition_incident(
 ) -> bool:
     """Move an incident to `new_state`, writing an audit row in the same transaction.
 
-    Returns `True` when the row was updated, `False` when the id does not exist. State
-    transitions that contradict the model (`open -> expired` from anywhere, ...) are
-    rejected at the SQL level by `state` semantics if needed; today the API layer is the
-    only caller and it already enforces valid transitions.
+    Returns `True` when the row was updated, `False` when the id does not exist. The
+    `WHERE` matches on id alone, so **no transition is refused**: a `POST /ack` against an
+    already-`resolved` incident rewrites `state` and nulls `closed_at` again. Guarding on
+    the current state would turn that 200 into a 404, which is a behaviour change and not
+    this function's call to make.
 
     `audit_action` is the verb recorded in `audit_log` (`ack`, `resolve`, `expire`); the
     `actor` is the D25 GitHub username that initiated the transition (D25: the API gets
@@ -415,6 +420,76 @@ async def record_alerts(
     return inserted
 
 
+def _alert_records(rows: Sequence[Any]) -> list[AlertRecord]:
+    """Map `alerts` rows to `AlertRecord`, newest first (the query's order)."""
+    return [
+        AlertRecord(
+            id=row["id"],
+            channel=row["channel"],
+            severity=row["severity"],
+            sink_status=row["sink_status"],
+            sent_at=row["sent_at"],
+            payload=_as_dict(row["payload"]),
+        )
+        for row in rows
+    ]
+
+
+def _evidence_by_candidate(rows: Sequence[Any]) -> dict[str, list[Evidence]]:
+    """Group `evidence` rows by their `candidate_id`, preserving the query's order."""
+    grouped: dict[str, list[Evidence]] = {}
+    for row in rows:
+        item = Evidence(
+            id=row["id"],
+            kind=row["kind"],
+            summary=row["summary"],
+            ref=row["ref"],
+            weight=row["weight"],
+        )
+        grouped.setdefault(row["candidate_id"], []).append(item)
+    return grouped
+
+
+def _candidate_records(
+    rows: Sequence[Any], evidence_by_candidate: Mapping[str, list[Evidence]]
+) -> list[Candidate]:
+    """Map `candidates` rows to `Candidate`, attaching each one's evidence bundle."""
+    return [
+        Candidate(
+            id=row["id"],
+            service=row["service"],
+            score=row["score"],
+            depth=row["depth"],
+            change_correlation=row["change_correlation"],
+            confidence=row["confidence"],
+            evidence=evidence_by_candidate.get(row["id"], []),
+        )
+        for row in rows
+    ]
+
+
+def _incident_from_row(row: Any) -> Incident:
+    """Map one `incidents` row to the wire `Incident`.
+
+    `anomalies` is empty: the anomalies are not persisted per incident, so the API reports
+    the stored signal ids rather than inventing an anomaly list.
+    """
+    return Incident(
+        id=row["id"],
+        revision=row["revision"],
+        state=row["state"],
+        severity=row["severity"],
+        title=row["title"],
+        fingerprint=row["fingerprint"],
+        opened_at=row["opened_at"],
+        updated_at=row["updated_at"],
+        closed_at=row["closed_at"],
+        services=_as_str_list(row["services"]),
+        signals=_as_str_list(row["signals"]),
+        anomalies=[],
+    )
+
+
 async def get_incident(pool: asyncpg.Pool, incident_id: str) -> IncidentDetail | None:
     """Return the full incident with its ranked candidates and evidence, or None."""
     try:
@@ -422,8 +497,7 @@ async def get_incident(pool: asyncpg.Pool, incident_id: str) -> IncidentDetail |
             incident_row = await conn.fetchrow(
                 """
                 SELECT id, revision, state, severity, title, fingerprint,
-                       opened_at, updated_at, closed_at, services, signals, anomalies,
-                       summary_text
+                       opened_at, updated_at, closed_at, services, signals, summary_text
                 FROM incidents WHERE id = $1
                 """,
                 incident_id,
@@ -457,64 +531,15 @@ async def get_incident(pool: asyncpg.Pool, incident_id: str) -> IncidentDetail |
     except (OSError, asyncpg.PostgresError) as e:
         raise StorageUnavailable(f"get_incident for {incident_id!r} failed: {e}") from e
 
-    alerts = [
-        AlertRecord(
-            id=row["id"],
-            channel=row["channel"],
-            severity=row["severity"],
-            sink_status=row["sink_status"],
-            sent_at=row["sent_at"],
-            payload=_as_dict(row["payload"]),
-        )
-        for row in alert_rows
-    ]
-
-    evidence_by_candidate: dict[str, list[Evidence]] = {}
-    for row in evidence_rows:
-        item = Evidence(
-            id=row["id"],
-            kind=row["kind"],
-            summary=row["summary"],
-            ref=row["ref"],
-            weight=row["weight"],
-        )
-        evidence_by_candidate.setdefault(row["candidate_id"], []).append(item)
-
-    candidates: list[Candidate] = []
-    for row in candidate_rows:
-        candidates.append(
-            Candidate(
-                id=row["id"],
-                service=row["service"],
-                score=row["score"],
-                depth=row["depth"],
-                change_correlation=row["change_correlation"],
-                confidence=row["confidence"],
-                evidence=evidence_by_candidate.get(row["id"], []),
-            )
-        )
-
-    incident = Incident(
-        id=incident_row["id"],
-        revision=incident_row["revision"],
-        state=incident_row["state"],
-        severity=incident_row["severity"],
-        title=incident_row["title"],
-        fingerprint=incident_row["fingerprint"],
-        opened_at=incident_row["opened_at"],
-        updated_at=incident_row["updated_at"],
-        closed_at=incident_row["closed_at"],
-        services=_as_str_list(incident_row["services"]),
-        signals=_as_str_list(incident_row["signals"]),
-        anomalies=[],
-    )
+    evidence_by_candidate = _evidence_by_candidate(evidence_rows)
+    candidates = _candidate_records(candidate_rows, evidence_by_candidate)
     return IncidentDetail(
-        incident=incident,
+        incident=_incident_from_row(incident_row),
         primary=candidates[0] if candidates else None,
         candidates=candidates,
         evidence_by_candidate=evidence_by_candidate,
         summary_text=_row_get(incident_row, "summary_text"),
-        alerts=alerts,
+        alerts=_alert_records(alert_rows),
     )
 
 

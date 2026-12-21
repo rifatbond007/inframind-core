@@ -400,3 +400,28 @@ def test_one_sample_that_fires_two_detectors_is_listed_once() -> None:
     snaps += tracker.tick(s(400))
     assert snaps, "the tracker published no snapshot"
     assert snaps[-1].signals == ["sig-cpu", "sig-next"]
+
+
+def test_a_tick_renews_a_shared_service_once_and_keeps_it_frozen() -> None:
+    """With grouping off (one incident per anomaly) many records share a service (D4)."""
+    tracker, coordinator, detector = make(enabled=False, cooldown_s=120.0)
+    for t in (0, 10, 20):
+        tracker.on_anomaly(anomaly(t))
+    assert len(tracker.open_services) == 1
+    detector.calls.clear()
+
+    tracker.tick(s(60))
+    assert detector.calls == [("freeze", "frontend")]
+    assert coordinator.is_frozen("frontend")
+
+
+def test_a_resolving_record_keeps_a_service_another_record_renewed() -> None:
+    tracker, coordinator, detector = make(enabled=False, cooldown_s=120.0)
+    tracker.on_anomaly(anomaly(0))
+    tracker.on_anomaly(anomaly(100))
+    detector.calls.clear()
+
+    [resolved] = tracker.tick(s(125))  # the first record resolves, the second stays open
+    assert resolved.state == "resolved"
+    assert ("unfreeze", "frontend") not in detector.calls
+    assert coordinator.is_frozen("frontend")

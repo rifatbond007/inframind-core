@@ -15,6 +15,7 @@ Two invariants hold on every call:
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Sequence
 
@@ -25,7 +26,7 @@ from inframind.rca.evidence import Candidate
 
 from .cache import SummaryCache, key_for_incident
 from .client import (
-    LLMError,
+    LLMAuthenticationError,
     LLMNetworkError,
     OllamaClient,
     OpenAIClient,
@@ -86,10 +87,15 @@ def explain(
     call = _build_call(params)
     prompt = build_prompt(incident, candidates, top_k=params.top_k)
 
+    # `summarise_with_validation` passes the prompt back with the retry hint; `build_prompt`
+    # already ran, so the closure sends `prompt` plus the hint rather than rebuilding it.
+    def call_with_hint(_prompt: str, hint: str | None) -> str:
+        return call(prompt if hint is None else f"{prompt}\n\n{hint}")
+
     started = time.perf_counter()
     try:
         result = summarise_with_validation(
-            lambda p, hint: call(prompt if hint is None else f"{prompt}\n\n{hint}"),
+            call_with_hint,
             prompt,
             candidates,
             provider=params.provider,
@@ -120,8 +126,6 @@ def _build_call(params: LLMParams) -> Callable[[str], str]:
     Ollama is also unavailable — or switched off with `ollama_fallback=False` — the error
     propagates as `LLMNetworkError` for `explain` to degrade to the template summary.
     """
-    import os
-
     env = os.environ
 
     if params.provider == "OLLAMA":
@@ -157,7 +161,6 @@ def _network_errors_only(call: Callable[[str], str]) -> Callable[[str], str]:
     `explain` degrades to the template on `LLMNetworkError`; a rejected key must degrade the
     same way instead of escaping as an exception from the RCA worker.
     """
-    from .client import LLMAuthenticationError
 
     def wrapped(prompt: str) -> str:
         try:
@@ -169,7 +172,3 @@ def _network_errors_only(call: Callable[[str], str]) -> Callable[[str], str]:
 
 
 __all__ = ["explain"]
-
-
-# Re-exported for callers that catch adapter errors alongside the pipeline.
-_LLM_ERRORS = (LLMError, LLMNetworkError)

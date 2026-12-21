@@ -9,31 +9,33 @@ imports FastAPI** (standard 01 §1.3, enforced by `tests/unit/test_module_dag.py
 |---|---|---|
 | `/healthz` | GET | `{"status":"ok"}` — liveness, no dependencies. |
 | `/readyz` | GET | **200 only when Redis ping AND Postgres `SELECT 1` both succeed**; otherwise 503 with a JSON body naming the failing dependency (D20 at the HTTP edge). |
-| `/metrics` | GET | Prometheus exposition: `inframind_up`, `inframind_uptime_seconds`. A richer exposition (histograms, per-incident gauges) lands with the P8 deployment. |
+| `/metrics` | GET | Prometheus exposition: `inframind_up`, `inframind_uptime_seconds`, then the eight pipeline metrics from `inframind.metrics.render_extra()`. |
 | `/webhooks/alertmanager` | POST | Bearer-secret-authenticated; 1 MiB / 1000-alert limits; produces one `Signal` per firing alert. Unchanged from P3. |
 | `/incidents` | GET | Paginated list. Query: `state`, `service`, `since` (ISO-8601), `limit` (max 100, default 50), `cursor` (incident id). Returns `{items, next_cursor}`. |
 | `/incidents/{id}` | GET | The full incident with ranked candidates and evidence. |
 | `/incidents/{id}/ack` | POST | Mark acknowledged. Requires `X-Actor: <github_username>` (D25). |
 | `/incidents/{id}/resolve` | POST | Mark resolved. Same `X-Actor` contract. |
+| `/change-events` | GET | K8s change events (D22). Query: `start`, `end` (tz-aware ISO-8601, required), `service`. Returns `{items}`. |
 | `/incidents/{id}` | PATCH / DELETE | **405.** There is no generic mutation endpoint; state transitions are explicit and instrumented. |
 
 ## Boot order
 
-`create_app(redis, *, webhook_secret, postgres_pool=None, alerting_router=None)` is the
-factory the test suite uses. `postgres_pool=None` is the right default for the P3 webhook
-tests that pre-date storage; the resulting app returns 503 from `/readyz` and every
-incident route, but the webhook tests stay green. Production calls `_serve()` in
-`app.main()` which opens the pool, runs `init_schema`, and constructs the router before
-serving.
+`create_app(redis, *, webhook_secret, postgres_pool=None)` is the factory the test suite
+uses. `postgres_pool=None` is the right default for the P3 webhook tests that pre-date
+storage; the resulting app returns 503 from `/readyz` and every incident route, but the
+webhook tests stay green. Production calls `_serve()` in `app.main()` which opens the pool
+and runs `init_schema` before serving. No alerting router is wired: alerts are dispatched
+by `inframind.main` in the `rca` process (D28); this process only reads them back.
 
 ## Files
 
 | File | What it holds |
 |---|---|
 | `app.py` | `create_app`, `/healthz`, `/readyz`, `/metrics`, and the `main()` entrypoint. |
-| `deps.py` | `get_pool`, `require_pool`, `get_router`, `get_actor` — typed FastAPI dependencies. |
+| `deps.py` | `get_pool`, `require_pool`, `get_actor` — typed FastAPI dependencies. |
 | `alertmanager.py` | The webhook surface and the pure `alerts_to_signals` mapper (P3, unchanged). |
 | `incidents.py` | The `/incidents/*` routes. |
+| `change_events.py` | `GET /change-events`. |
 
 ## The `X-Actor` header (D25)
 

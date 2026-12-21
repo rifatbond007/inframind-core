@@ -31,7 +31,7 @@ You read **only** `evaluation/results/`. You never invent numbers. Every claim i
 - **Never invent a number.** If a CSV is missing, say "the metric is not available for scenario X because the runner did not produce output".
 - Mean ± std, with 95% CI where applicable. Show N (sample size).
 - For comparison claims (e.g. "InfraMind outperforms raw Alertmanager"), state the test used (paired t-test or Wilcoxon) and the p-value if applicable.
-- Cite the CSV path that produced each number: `(evaluation/results/phase7_main.csv, row 14)`.
+- Cite the CSV path that produced each number: `(evaluation/results/final/test_infra.csv, row 14)`. The scored corpus is one CSV per `(split, method)` under `evaluation/results/final/` — 20 files — and `summary.json` alongside them. A `phase7/` run directory is a scratch output and is never the paper's source.
 
 ## Output style
 

@@ -3,7 +3,7 @@
 Delivers deduplicated, actionable incident notifications.
 
 This stage turns ranked RCA output into alerts a human can act on. It consumes the ranked
-candidate list **in-process** from the RCA worker — there is no new Redis stream key for
+candidate list **in-process** from `inframind.main` (D28) — there is no new Redis stream key for
 the RCA→alerting hand-off (D20 + surface-map `Stages`). That keeps the bus keys pinned and
 makes the seam a Python call.
 
@@ -23,9 +23,10 @@ makes the seam a Python call.
 | `config.py` | `AlertingParams` — dedup window, console on/off, webhook URL, webhook timeout. |
 | `dedup.py` | `DedupTracker` — keyed by incident id, severity-escalation re-arms. Clock injectable for tests. |
 | `payload.py` | `build_payload(incident, candidates, summary_text, audit_id)` — pure function. |
-| `router.py` | `AlertRouter.dispatch(...)` — the one object the RCA worker holds. |
+| `router.py` | `AlertRouter.dispatch(...)` — the one alerting object `main.IncidentPipeline` holds. |
 | `sinks/console.py` | Synchronous print to the JSON logger. |
 | `sinks/webhook.py` | `httpx.AsyncClient` POST, with `delivered` / `queued` / `failed` outcomes. |
+| `sinks/types.py` | The `ChannelName` and `SinkStatus` type aliases the sinks and router share. |
 | `sinks/__init__.py` | Eagerly imports both submodules so `sinks.console` and `sinks.webhook` resolve. |
 
 ## Sink contract
@@ -36,7 +37,7 @@ Every sink exposes `send(payload) -> (alert_id, status)`:
 - **`queued`** — the webhook responded non-2xx; we tried, retry on the bus.
 - **`failed`** — a transport error; the next attempt will re-encode and try again.
 
-The router collects the outcomes and the worker writes one row per `alert_id` into the
+The router collects the outcomes and `inframind.main` (`record_alerts`) writes one row per `alert_id` into the
 `alerts` table, so every fire is durably recorded regardless of sink status.
 
 ## Dedup contract

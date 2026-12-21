@@ -14,27 +14,7 @@ rules:
   #
   # `secrets` is read-only and used solely to observe *that* a Secret changed — the watcher
   # records the metadata and never the value (standard 14, D9).
-  - apiGroups: [""]
-    resources:
-      - pods
-      - pods/log
-      - events
-      - configmaps
-      - secrets
-      - services
-      - endpoints
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["apps"]
-    resources:
-      - deployments
-      - statefulsets
-      - daemonsets
-      - replicasets
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["autoscaling"]
-    resources:
-      - horizontalpodautoscalers
-    verbs: ["get", "list", "watch"]
+  {{- include "inframind.rbacRules" . | nindent 2 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -66,27 +46,7 @@ metadata:
   labels:
     {{- include "inframind.labels" $ | nindent 4 }}
 rules:
-  - apiGroups: [""]
-    resources:
-      - pods
-      - pods/log
-      - events
-      - configmaps
-      - secrets
-      - services
-      - endpoints
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["apps"]
-    resources:
-      - deployments
-      - statefulsets
-      - daemonsets
-      - replicasets
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["autoscaling"]
-    resources:
-      - horizontalpodautoscalers
-    verbs: ["get", "list", "watch"]
+  {{- include "inframind.rbacRules" $ | nindent 2 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

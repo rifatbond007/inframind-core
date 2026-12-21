@@ -33,7 +33,6 @@ _FIELD = "data"
 DEFAULT_MAXLEN = 100_000
 DEFAULT_DEDUP_TTL_S = 24 * 3600
 
-Handler = Callable[[Signal], Awaitable[None]]
 Model = TypeVar("Model", bound=BaseModel)
 ModelHandler = Callable[[Any], Awaitable[None]]
 
@@ -66,6 +65,21 @@ async def publish(
     return str(entry_id.decode() if isinstance(entry_id, bytes) else entry_id)
 
 
+async def _xadd_model(client: Redis, model: BaseModel, stream: str, maxlen: int) -> str:
+    """XADD `model` as JSON under the `data` field and return the stream entry id.
+
+    Raises:
+        BusError: Redis was unreachable or rejected the write.
+    """
+    try:
+        entry_id = await client.xadd(
+            stream, {_FIELD: model.model_dump_json()}, maxlen=maxlen, approximate=True
+        )
+    except redis_exc.RedisError as e:
+        raise BusError(f"publish to {stream} failed: {e}") from e
+    return str(entry_id.decode() if isinstance(entry_id, bytes) else entry_id)
+
+
 async def publish_graph_update(
     client: Redis,
     update: GraphUpdate,
@@ -78,13 +92,7 @@ async def publish_graph_update(
     Raises:
         BusError: Redis was unreachable or rejected the write.
     """
-    try:
-        entry_id = await client.xadd(
-            stream, {_FIELD: update.model_dump_json()}, maxlen=maxlen, approximate=True
-        )
-    except redis_exc.RedisError as e:
-        raise BusError(f"publish to {stream} failed: {e}") from e
-    return str(entry_id.decode() if isinstance(entry_id, bytes) else entry_id)
+    return await _xadd_model(client, update, stream, maxlen)
 
 
 async def publish_incident(
@@ -99,13 +107,7 @@ async def publish_incident(
     Raises:
         BusError: Redis was unreachable or rejected the write.
     """
-    try:
-        entry_id = await client.xadd(
-            stream, {_FIELD: incident.model_dump_json()}, maxlen=maxlen, approximate=True
-        )
-    except redis_exc.RedisError as e:
-        raise BusError(f"publish to {stream} failed: {e}") from e
-    return str(entry_id.decode() if isinstance(entry_id, bytes) else entry_id)
+    return await _xadd_model(client, incident, stream, maxlen)
 
 
 def _dedup_identity(model: BaseModel) -> str:

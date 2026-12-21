@@ -147,8 +147,11 @@ async def test_run_stops_on_event(redis: FakeAsyncRedis) -> None:
 
 async def test_publish_wraps_redis_errors() -> None:
     from redis.asyncio import Redis
+    from redis.asyncio.retry import Retry
+    from redis.backoff import NoBackoff
 
-    dead = Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.2)
+    # No retries: redis-py's default retry policy turns one refused connect into ~4 s.
+    dead = Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.2, retry=Retry(NoBackoff(), 0))
     with pytest.raises(BusError):
         await publish(dead, sig())
     await dead.aclose()

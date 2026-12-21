@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any
 
+import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from inframind.api.deps import require_pool
@@ -16,7 +17,7 @@ from inframind.storage import StorageUnavailable, list_change_events
 
 router = APIRouter(prefix="/change-events", tags=["change-events"])
 
-PoolDep = Annotated[Any, Depends(require_pool)]
+PoolDep = Annotated[asyncpg.Pool, Depends(require_pool)]
 
 
 @router.get("")

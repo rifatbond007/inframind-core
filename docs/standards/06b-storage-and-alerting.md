@@ -67,9 +67,10 @@ The ranked root-cause candidates, **full P5 shape**: `service`, `score`, `depth`
 `change_correlation`, `confidence`, and `rank`. `UNIQUE (incident_id, rank)` is what makes
 the ranking total and the delete-then-reinsert resync idempotent.
 
-> The narrower four-field `Candidate` in `docs/surface-map.md` predates P5 and would drop
-> the three terms the ranker actually reports. Storage stores the real shape;
-> `surface-map.md` is reconciled separately.
+> `docs/surface-map.md` now transcribes the same seven-field `Candidate`
+> (`id`, `service`, `score`, `depth`, `change_correlation`, `confidence`, `evidence`) — the
+> older four-field version that dropped the three terms the ranker reports has been
+> reconciled. The `rank` column is storage-only; it is not a field on the model.
 
 ### `evidence`
 
@@ -239,5 +240,5 @@ table is a D-change, not an env var.
   append-only), D25 (actor identity).
 - `docs/standards/06-rca-scoring.md` — the ranked candidates this stage persists.
 - `docs/standards/07-llm-explainer.md` — the summary this stage renders (D1: presentation only).
-- `docs/surface-map.md` — the endpoint contract. Its `Candidate` shape predates P5 and is
-  reconciled separately.
+- `docs/surface-map.md` — the endpoint contract. Its `Candidate` and `Evidence` shapes are the
+  `rca/evidence.py` models; the stored row adds `rank`.

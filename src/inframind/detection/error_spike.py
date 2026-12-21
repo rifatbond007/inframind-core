@@ -12,12 +12,11 @@ from __future__ import annotations
 
 from bisect import bisect_right, insort
 from dataclasses import dataclass, field
-from datetime import datetime
 
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal, SignalType, Source
 
-from .base import FrozenServices
+from .base import FreezeMixin, FrozenServices
 from .config import ErrorSpikeParams
 
 _MAX_SEEN_IDS = 20_000
@@ -40,8 +39,11 @@ class _Events:
     baseline_ts: list[float] = field(default_factory=list)  # events seen while unfrozen, sorted
 
 
-class ErrorSpikeDetector:
-    """Per-service sliding-window error-event count against a rolling baseline."""
+class ErrorSpikeDetector(FreezeMixin):
+    """Per-service sliding-window error-event count against a rolling baseline.
+
+    Frozen, it stops counting new events toward the baseline but keeps scoring (D4).
+    """
 
     name = "error_spike"
 
@@ -97,15 +99,3 @@ class ErrorSpikeDetector:
         while len(self._seen_ids) > _MAX_SEEN_IDS:
             del self._seen_ids[next(iter(self._seen_ids))]
         return True
-
-    def freeze(self, service: str, ts: datetime) -> None:
-        """Stop counting new events toward `service`'s baseline; scoring continues."""
-        self._frozen.freeze(service)
-
-    def unfreeze(self, service: str) -> None:
-        """Resume counting events toward `service`'s baseline."""
-        self._frozen.unfreeze(service)
-
-    def is_frozen(self, service: str) -> bool:
-        """Return whether `service`'s baseline is frozen."""
-        return self._frozen.is_frozen(service)

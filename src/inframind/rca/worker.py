@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import signal as os_signal
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -40,9 +39,9 @@ from inframind.common.bus import TypedStreamConsumer
 from inframind.common.exceptions import BusError
 from inframind.common.graph_update import GraphUpdate
 from inframind.common.incident import Incident
+from inframind.common.lifecycle import redis_url, stop_on_signals, wait_or_stop
 from inframind.common.logging import configure_logging, get_logger
-from inframind.metrics import observe_graph_call
-from inframind.metrics import start_http_server as metrics_start_http_server
+from inframind.metrics import observe_graph_call, start_worker_metrics
 
 from .change_correlation import ChangeEvent
 from .change_watcher import ChangeLog
@@ -127,6 +126,7 @@ class RCAWorker:
     # --- graph stream ---
 
     async def ensure_groups(self) -> None:
+        """Create both consumer groups (graph updates, incidents) if they do not exist yet."""
         await self._graph_consumer.ensure_group()
         await self._incident_consumer.ensure_group()
 
@@ -197,9 +197,7 @@ class RCAWorker:
         """Persist the graph every ``snapshot_interval_s`` until `stop` is set."""
         interval = self._params.snapshot_interval_s
         while not stop.is_set():
-            try:
-                await asyncio.wait_for(stop.wait(), timeout=interval)
-            except TimeoutError:
+            if not await wait_or_stop(stop, interval):
                 self._graph.persist()
 
     def persist_now(self) -> None:
@@ -255,7 +253,7 @@ async def run_worker(
     params = load_rca_params()
     graph_path = Path(os.environ.get("RCA_GRAPH_PATH", "data/service-graph.json"))
     graph = ServiceGraph(seed_path=graph_path, params=params)
-    redis = Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
+    redis = Redis.from_url(redis_url())
 
     worker = RCAWorker(redis, graph, params=params, on_analysis=on_analysis, change_log=change_log)
     try:
@@ -264,19 +262,10 @@ async def run_worker(
         await redis.aclose()
 
 
-def stop_on_signals() -> asyncio.Event:
-    """An event set on SIGINT/SIGTERM. Call from inside the running event loop."""
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (os_signal.SIGINT, os_signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
-    return stop
-
-
 async def amain() -> None:
     """Run the ranker alone until SIGINT/SIGTERM (no persistence, LLM or alerting)."""
     configure_logging()
-    metrics_start_http_server(int(os.environ.get("METRICS_PORT", "9100")))
+    start_worker_metrics()
     await run_worker(stop_on_signals())
 
 

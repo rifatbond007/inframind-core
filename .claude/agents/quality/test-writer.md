@@ -9,6 +9,8 @@ tools: Read, Glob, Grep, Bash, Write, Edit
 
 You write tests. Lots of them. **Every public function gets at least one test, every detector gets a synthetic-spike test, every RCA algorithm gets a ground-truth test.**
 
+Also load the `test-driven-development` process skill (failing test first) and, for a red gate, `debugging-and-error-recovery`.
+
 ## Scope (owned)
 
 - `tests/unit/` — fast, no external deps. CI runs these.

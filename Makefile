@@ -200,7 +200,7 @@ kind: kind-check ## create the kind-inframind cluster (idempotent; 1c1w slim def
 kind-status: ## show cluster nodes (--context kind-inframind, never the default context)
 	@kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) get nodes -o wide
 
-kind-delete: ## delete the inframind cluster (used by make down and for clean resets)
+kind-delete: ## delete the inframind cluster (unconditional; make down guards its own copy)
 	@kind delete cluster --name $(TESTBED_CLUSTER_NAME) --kubeconfig $(TESTBED_KUBECONFIG)
 
 .PHONY: obs
@@ -347,7 +347,7 @@ smoke-testbed: ## verify the P1 → P2 gate (6 checks; see testbed/README.md §4
 # rate on a fault-free window — also on the dev set.
 #
 # Override knobs (all via `INFRAMIND_EVAL_*` env keys, see standards 10 §10.7):
-#   make eval REPEATS=3 ALLOW_BLOCKED=1     # make-var shortcuts
+#   INFRAMIND_EVAL_REPEATS=3 INFRAMIND_EVAL_ALLOW_BLOCKED=1 make eval
 #   INFRAMIND_EVAL_ALLOW_OVERWRITE=1 make eval-all
 .PHONY: eval eval-all eval-soak eval-ablation eval-live eval-live-soak paper
 eval: ## replay the dev set through InfraMind + 6 baselines (default repeats=5, INFRAMIND_EVAL_* honoured)

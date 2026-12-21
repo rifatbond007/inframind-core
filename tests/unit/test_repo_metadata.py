@@ -129,7 +129,7 @@ def test_eval_config_fields_are_all_documented_in_standard_10() -> None:
     standard = _read("docs/standards/10-evaluation.md")
     # Every env-reachable key, minus the two that are handled outside `load_prefixed`
     # (`SEED` is merged explicitly; `SCENARIO_ID` is stamped by the live runner, not read
-    # as a param) and minus `extra`, which is the catch-all for unrecognised keys.
+    # as a param).
     explicit = {"INFRAMIND_EVAL_SEED"}
     for key in explicit:
         assert f"`{key}`" in standard, f"standard 10 should document {key}"
@@ -324,9 +324,17 @@ def test_helm_chart_ships_no_real_secret_in_secret_yaml() -> None:
     values = _chart_values()
     assert values["secretRef"]["LLM_API_KEY"] == ""
     assert values["secretRef"]["INFRAMIND_ALERT_WEBHOOK_SECRET"] == ""
-    # The template must not carry a literal non-empty secret on either branch.
+    # The template must not carry a literal non-empty secret on either branch: each key's
+    # empty branch is `""` and its non-empty branch is templated from values. (Asserting
+    # this on a name the chart never uses — `OPENAI_API_KEY`, it wires `LLM_API_KEY` — was
+    # an assertion that could not fail.)
     assert 'llm-api-key: ""' in secret_tpl
-    assert "OPENAI_API_KEY" not in secret_tpl or "quote" in secret_tpl
+    assert 'inframind-alert-webhook-secret: ""' in secret_tpl
+    assert "llm-api-key: {{ .Values.secretRef.LLM_API_KEY | quote }}" in secret_tpl
+    assert (
+        "inframind-alert-webhook-secret: "
+        "{{ .Values.secretRef.INFRAMIND_ALERT_WEBHOOK_SECRET | quote }}" in secret_tpl
+    )
 
 
 def test_helm_chart_ships_four_deployments_per_d27() -> None:

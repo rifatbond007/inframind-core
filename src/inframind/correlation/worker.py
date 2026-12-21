@@ -15,8 +15,6 @@ first, so the incident is neither lost nor duplicated.
 from __future__ import annotations
 
 import asyncio
-import os
-import signal as os_signal
 from collections.abc import Callable
 from datetime import datetime
 
@@ -26,11 +24,12 @@ from inframind.common import stream_keys
 from inframind.common.bus import SignalConsumer, publish_incident
 from inframind.common.exceptions import BusError
 from inframind.common.incident import Incident
+from inframind.common.lifecycle import redis_url, stop_on_signals
 from inframind.common.logging import configure_logging, get_logger
 from inframind.common.signal import Signal, Source
 from inframind.common.time import utcnow
 from inframind.detection.engine import DetectionEngine
-from inframind.metrics import start_http_server as metrics_start_http_server
+from inframind.metrics import start_worker_metrics
 
 from .config import load_correlation_params
 from .tracker import IncidentTracker
@@ -131,12 +130,9 @@ class CorrelationWorker:
 async def amain() -> None:
     """Run until SIGINT/SIGTERM. Reads REDIS_URL, INFRAMIND_DETECTION_*, INFRAMIND_CORRELATION_*."""
     configure_logging()
-    metrics_start_http_server(int(os.environ.get("METRICS_PORT", "9100")))
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (os_signal.SIGINT, os_signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
-    redis = Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
+    start_worker_metrics()
+    stop = stop_on_signals()
+    redis = Redis.from_url(redis_url())
     engine = DetectionEngine.default()
     tracker = IncidentTracker(engine.coordinator, load_correlation_params())
     try:

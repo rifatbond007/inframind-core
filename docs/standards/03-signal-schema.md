@@ -13,18 +13,23 @@ from inframind.common.signal import Signal
 
 ## 3.2 The shape
 
+The real code is `src/inframind/common/signal.py`. The enums are `StrEnum` (3.11+), the id is a
+ULID, and the model is `frozen` with `extra="forbid"`:
+
 ```python
 from __future__ import annotations
 
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Any
-from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from .ids import new_ulid
+from .validation import as_aware_utc, json_safe_attrs, reject_epoch
 
 
-class Source(str, Enum):
+class Source(StrEnum):
     PROMETHEUS = "prometheus"
     LOKI = "loki"
     JAEGER = "jaeger"
@@ -32,21 +37,23 @@ class Source(str, Enum):
     ALERTMANAGER = "alertmanager"
 
 
-class SignalType(str, Enum):
+class SignalType(StrEnum):
     METRIC = "metric"
     LOG = "log"
     TRACE = "trace"
     ALERT = "alert"
 
 
-class Severity(str, Enum):
+class Severity(StrEnum):
     INFO = "info"
     WARNING = "warning"
     CRITICAL = "critical"
 
 
 class Signal(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid4()))
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str = Field(default_factory=new_ulid)
     ts: datetime  # UTC, observation time
     source: Source
     type: SignalType
@@ -54,42 +61,68 @@ class Signal(BaseModel):
     severity: Severity = Severity.INFO
     trace_id: str | None = None
     attrs: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def is_routable(self) -> bool:
+        """False when the service could not be resolved; the bus drops such signals."""
+        return self.service != UNKNOWN_SERVICE
 ```
+
+Three details an earlier draft of this file got wrong: the enums were `str, Enum` (they are
+`StrEnum`), `id` was `str(uuid4())` (it is `new_ulid()`, 26 Crockford base32 characters, so ids
+sort lexicographically by creation time — the table in 3.3 has always said ULID), and the model
+carried no `model_config`. `extra="forbid"` is why a collector cannot smuggle an undeclared
+field onto the wire, and `frozen=True` is why no downstream stage can re-set `id` or `ts`.
 
 ## 3.3 Field semantics — and the WHY
 
 | Field | Type | WHY this shape |
 |---|---|---|
-| `id` | ULID, set by the collector | Globally unique; bus consumer uses it for dedup. |
-| `ts` | `datetime` UTC, observation time | The detector compares on observation time. `when2` (ingestion time) is not stored on `Signal` — see `attrs["ingested_at"]` if you need it. A Unix epoch integer is rejected by the validator. |
+| `id` | ULID (26 chars), set by the collector | Globally unique and time-sortable; the bus consumer uses it for dedup. `common/ids.py:new_ulid` — 48 bits of millisecond timestamp plus 80 bits of `secrets.randbits`. |
+| `ts` | `datetime` UTC, observation time | The detector compares on observation time. Ingestion time is not a field on `Signal` — see `attrs["ingested_at"]` if you need it. An epoch number (`int` or `float`, `bool` included) is rejected by `reject_epoch`. |
 | `source` | `Source` enum | One of five collectors. Adding a sixth needs a D-number. |
 | `type` | `SignalType` enum | What kind of signal — drives the consumer that picks it up. |
-| `service` | canonical `str` | Lower-kebab-case. `re.sub(r"[^a-z0-9-]", "-", name.lower())` on the way in. Two collectors writing the same microservice MUST agree on the spelling. |
+| `service` | canonical `str` | Lower-kebab-case. `normalise_service` applies `re.sub(r"[^a-z0-9-]", "-", name.strip().lower()).strip("-")`. Two collectors writing the same microservice MUST agree on the spelling. |
 | `severity` | `Severity` enum | Coarse classification. The detector refines this into an `Anomaly`. |
 | `trace_id` | optional W3C format | `^[0-9a-f]{32}$` when present. Lets the correlation stage join across sources. |
-| `attrs` | JSON-serializable dict | Everything else. Must be JSON-serializable — non-serializable values are dropped with a debug log. Never carries PII or secrets (D9). |
+| `attrs` | JSON-serializable dict | Everything else. Non-JSON values are dropped with a debug log. Never carries PII or secrets (D9). |
 
 ## 3.4 Constraints (hard rules)
 
-- **`service` MUST NOT be empty.** Validators normalise to lower-kebab-case; empty becomes
-  `unknown` and the signal is dropped with a warning.
-- **`attrs` MUST be JSON-serializable.** A `bytes` value, a `datetime` not converted to ISO, a
-  custom object — all dropped, never sent to the LLM.
+- **`service` MUST NOT be empty.** The validator normalises to lower-kebab-case; empty becomes
+  `unknown`, `is_routable` goes `False`, and `bus.publish` drops the signal with a
+  `signal_dropped_unknown_service` warning. `require_known_service` is the stricter variant the
+  `Anomaly` model uses — it raises instead, so an anomaly can never name `unknown`.
+- **`attrs` MUST be JSON-serializable.** `json_safe_attrs` keeps only values
+  `json.dumps(allow_nan=False)` accepts, so a `bytes` value, a `datetime` not converted to ISO, a
+  custom object — and a `NaN` / `inf` float — are dropped and logged at debug
+  (`attr_dropped_not_json`), never sent to the LLM. Keys are stringified.
 - **No secrets in `attrs`.** D9. The collector runs a redactor over known shapes (JWT, bearer,
   email, IP, env var) before the value reaches the bus.
-- **`trace_id` format** — when present, must match the W3C trace-context format
-  (`^[0-9a-f]{32}$`). Mismatch means the consumer drops the field.
-- **`ts` timezone** — `Signal` validators reject a naive `datetime`. Always pass
-  `datetime.now(timezone.utc)` (or `datetime.utcnow()` replaced by `inframind.common.time.utcnow()`).
+- **`trace_id` format** — when present, must match `^[0-9a-f]{32}$`. A mismatch raises a
+  `ValidationError`; it does **not** silently drop the field, so a collector with a malformed
+  trace id fails loudly at the model boundary.
+- **`ts` timezone** — `as_aware_utc` rejects a naive `datetime` and converts anything aware to
+  UTC. Always pass `inframind.common.time.utcnow()`; never `datetime.utcnow()`.
 
 ## 3.5 Where it lives in code
 
 ```
 src/inframind/common/
-├── signal.py        # the model
+├── signal.py        # the model, the enums, normalise_service, service_from_pod
+├── ids.py           # new_ulid()
 ├── time.py          # the utcnow() helper
-└── stream_keys.py   # the pinned bus key (see 1.4)
+├── validation.py    # reject_epoch, as_aware_utc, json_safe_attrs
+└── stream_keys.py   # the pinned bus keys (see 1.4)
 ```
+
+`signal.py` also owns `UNKNOWN_SERVICE = "unknown"`, `normalise_service`,
+`require_known_service` and `service_from_pod`. The last one is why two collectors agree on a
+service name: it strips a ReplicaSet suffix (`-<hash>-<suffix>`) or a StatefulSet ordinal
+(`-<n>`) using the Kubernetes name alphabet (`bcdfghjklmnpqrstvwxz2456789` — no vowels, no
+0/1/3), which is what keeps `...-control-plane` from being mistaken for a ReplicaSet pod.
+DaemonSet pods (`kindnet-ab12c`) and static pods (`etcd-<node>`) cannot be told apart from a
+service name by shape, so they are returned whole.
 
 ## 3.6 Worked example: Prometheus payload -> `Signal`
 
@@ -108,17 +141,27 @@ The collector maps the latest sample (`src/inframind/ingestion/prometheus.py`, `
 
 ```python
 def row_to_signal(name: str, row: dict[str, Any], *, ingested_at: datetime) -> Signal | None:
-    labels = row.get("metric", {})
-    ts_unix, value_str = row["values"][-1]
+    labels: dict[str, str] = row.get("metric", {})
+    pod = labels.get("pod")
+    values = row.get("values") or []
+    if not pod or not values:
+        return None
+    ts_unix, value_str = values[-1]
+    try:
+        value = float(value_str)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(value):
+        return None
     return Signal(
         ts=datetime.fromtimestamp(float(ts_unix), tz=UTC),
         source=Source.PROMETHEUS,
         type=SignalType.METRIC,
-        service=service_from_pod(labels["pod"]),
+        service=service_from_pod(pod),
         severity=Severity.INFO,
         attrs={
             "metric": name,  # e.g. "cpu_cores"
-            "value": float(value_str),
+            "value": value,
             "labels": {k: v for k, v in labels.items() if k != "__name__"},
             "ingested_at": ingested_at.isoformat(),
         },
@@ -132,7 +175,10 @@ Three points:
    and control-plane static pods (`kindnet-ab12c`, `etcd-<node>`) are kept whole.
 2. `attrs["value"]` is a `float`. Monetary values stay strings until they cross the storage
    boundary (`storage/`), where the column type is `NUMERIC(20,4)`.
-3. Series with a non-finite latest value (`NaN`, `Inf`) or without a `pod` label produce no signal.
+3. The mapping returns `None` — no signal, not a degraded one — for a series with no `pod` label,
+   no samples, an unparseable value, or a non-finite latest value (`NaN`, `Inf`). The last guard
+   matters twice over: `json_safe_attrs` would drop a `NaN` from `attrs` anyway, and a detector
+   scoring `NaN` would poison its own window.
 
 ## 3.7 Worked example: Alertmanager webhook -> `Signal`
 
@@ -161,7 +207,8 @@ Every other collector is a pull.
 
 ## 3.8 Hard rules
 
-- **`Signal.id` is set once, by the collector.** Downstream stages never re-set it.
+- **`Signal.id` is set once, by the collector.** Downstream stages never re-set it — and cannot,
+  because the model is `frozen`.
 - **The collector never sends a raw backend object downstream.** It maps to `Signal` first.
   Anyone who touches raw Prometheus / Loki / Jaeger JSON in `detection/` or `correlation/` is
   breaking the contract.
@@ -175,3 +222,7 @@ Every other collector is a pull.
   is the source of truth, the bus is the conduit).
 - **Upstream contract:** `docs/surface-map.md` — "Signals in" section.
 - **Adding a collector:** section 04 in this set.
+- **Validation helpers:** `src/inframind/common/validation.py` — shared by `Signal`, `Anomaly`,
+  `Incident`, `GraphUpdate` and the RCA models, so every timestamp and attrs dict is checked the
+  same way.
+- **Bus:** `src/inframind/common/bus.py` — `publish` drops an unroutable signal and counts it.
