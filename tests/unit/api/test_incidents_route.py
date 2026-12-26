@@ -85,22 +85,70 @@ def redis() -> FakeAsyncRedis:
 @pytest.fixture
 async def client(redis: FakeAsyncRedis) -> httpx.AsyncClient:
     """An ASGI client with a non-None pool so `require_pool` passes."""
-    app = create_app(redis, webhook_secret=SECRET, postgres_pool=object())
+    app = create_app(redis, webhook_secret=SECRET, postgres_pool=object(), api_users=USERS)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://api") as c:
+    async with httpx.AsyncClient(transport=transport, base_url="http://api", auth=AUTH) as c:
         yield c
 
 
 @pytest.fixture
 async def client_no_storage(redis: FakeAsyncRedis) -> httpx.AsyncClient:
     """An ASGI client with no pool — `require_pool` will 503 every incident route."""
-    app = create_app(redis, webhook_secret=SECRET, postgres_pool=None)
+    app = create_app(redis, webhook_secret=SECRET, postgres_pool=None, api_users=USERS)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://api") as c:
+    async with httpx.AsyncClient(transport=transport, base_url="http://api", auth=AUTH) as c:
         yield c
 
 
 ACTOR = {"X-Actor": "rifatbond007"}
+USERS = {"rifatbond007": "tok-rifat", "moneem-07": "tok-moneem"}
+AUTH = ("rifatbond007", "tok-rifat")
+
+
+# --- authentication ---
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/incidents"),
+        ("GET", "/incidents/inc_001"),
+        ("POST", "/incidents/inc_001/ack"),
+        ("POST", "/incidents/inc_001/resolve"),
+        ("GET", "/change-events"),
+    ],
+)
+@pytest.mark.parametrize(
+    "auth", [None, ("rifatbond007", "tok-moneem"), ("rifatbond007", ""), ("nobody", "")]
+)
+async def test_every_data_route_needs_valid_credentials(
+    redis: FakeAsyncRedis, method: str, path: str, auth: tuple[str, str] | None
+) -> None:
+    app = create_app(redis, webhook_secret=SECRET, postgres_pool=object(), api_users=USERS)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://api") as c:
+        resp = await c.request(method, path, headers=ACTOR, auth=auth)
+    assert resp.status_code == 401
+    assert resp.headers["www-authenticate"].startswith("Basic")
+
+
+async def test_routes_are_closed_when_no_users_are_configured(redis: FakeAsyncRedis) -> None:
+    app = create_app(redis, webhook_secret=SECRET, postgres_pool=object())
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://api", auth=AUTH) as c:
+        resp = await c.get("/incidents")
+    assert resp.status_code == 503
+    assert "INFRAMIND_API_USERS" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize("actor", ["moneem-07", "inframind-pipeline"])
+async def test_a_user_cannot_act_as_someone_else(client: httpx.AsyncClient, actor: str) -> None:
+    """The audit log must name whoever authenticated."""
+    mock = AsyncMock(return_value=True)
+    with patch("inframind.api.incidents.transition_incident", mock):
+        resp = await client.post("/incidents/inc_001/resolve", headers={"X-Actor": actor})
+    assert resp.status_code == 403
+    mock.assert_not_called()
 
 
 # --- list ---
@@ -166,7 +214,7 @@ async def test_list_503_when_storage_unavailable(client: httpx.AsyncClient) -> N
         resp = await client.get("/incidents")
 
     assert resp.status_code == 503
-    assert "postgres is down" in resp.json()["detail"]
+    assert resp.json()["detail"] == "storage unavailable"  # the driver text stays in the log
 
 
 async def test_list_503_when_pool_not_configured(client_no_storage: httpx.AsyncClient) -> None:

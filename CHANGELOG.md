@@ -7,7 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- All remaining findings of the 2026-12-23 scan addressed; `tests/unit/test_security_regressions.py`
+  has a proof per finding. In short: every size, time and count that telemetry, Kubernetes
+  objects or the LLM provider can influence is bounded; NUL and lone surrogates are replaced
+  before they reach Redis or Postgres; redaction is linear-time and covers quoted, prefixed and
+  Basic-auth credentials and the `data:` block of a Secret; an LLM summary must name the
+  top-ranked service and carry no links; closed incidents stay closed (409).
+- **Breaking (testbed):** every kind and compose port is bound to `127.0.0.1` (recreate the cluster:
+  `make kind-delete && make up`, which keeps the stored incidents), Grafana's admin password is generated into `.env`
+  (`INFRAMIND_GRAFANA_ADMIN_PASSWORD`), and Chaos Mesh is 2.7.3 with its control server off.
+- **Breaking (chart):** `REDIS_URL` and `POSTGRES_URL` moved from `config` to `secretRef`, and a
+  `REDIS_URL` without a password is refused. The LLM key and webhook secret now reach the pods;
+  they were stored under names the code does not read.
+- **Breaking (API):** a request under an unknown host name gets 421; list ingress hosts in
+  `INFRAMIND_API_ALLOWED_HOSTS`.
+- `/incidents*` and `/change-events` need a login: HTTP Basic with a per-person token from
+  `INFRAMIND_API_USERS`. `X-Actor` must be the authenticated user, so audit rows cannot be
+  signed with another name. **Breaking** for scripts that called these routes without one.
+- The Alertmanager webhook secret is generated per machine instead of committed, and the
+  compose API is published on `127.0.0.1` and the `kind` gateway instead of every interface.
+- The compose Redis, which has no password, is bound to `127.0.0.1` instead of every
+  network interface.
+- The compose Postgres no longer has a committed password or a port open to the network.
+  `make credentials` (run by `make up`) writes random passwords to `.env`, `make up`
+  applies them to the database (existing volumes included), the port is bound to
+  `127.0.0.1`, and Grafana logs in with a SELECT-only role over the `kind` docker network.
+
 ### Fixed
+- Jaeger no longer runs out of memory under load: it keeps the newest 4000 traces, with a 1Gi limit.
+- `make smoke-detection` no longer depends on scrape timing: a 120 s burst with 10 clients, and every
+  incident snapshot is read.
+- `CODEOWNERS` names GitHub accounts that exist, so reviewers are requested automatically.
 - `GET /incidents?since=` now takes a timezone-aware ISO 8601 timestamp; a naive one gives
   422. It was sent to Postgres as a string, so every filtered call failed with 503.
 - `CHANGE_CORRELATION_PRE_WINDOW_S` (D22) now reaches both rankers; it was parsed and never

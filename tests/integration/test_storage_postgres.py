@@ -175,7 +175,8 @@ async def test_transition_persists_state_and_writes_audit(pool: asyncpg.Pool) ->
 
     async with pool.acquire() as conn:
         audit = await conn.fetchrow(
-            "SELECT actor, action, target FROM audit_log WHERE target = $1", "inc_it_001"
+            "SELECT actor, action, target FROM audit_log WHERE target = $1 AND action <> 'open'",
+            "inc_it_001",
         )
     assert audit is not None
     assert audit["actor"] == "rifatbond007"
@@ -290,7 +291,7 @@ async def test_transition_to_resolved_persists_state(pool: asyncpg.Pool) -> None
         count = await conn.fetchval(
             "SELECT COUNT(*) FROM audit_log WHERE target = $1", "inc_it_001"
         )
-    assert count == 2  # both transitions wrote audit rows
+    assert count == 3  # the pipeline's `open` and both transitions wrote audit rows
 
 
 # --- D28: the composition root's writes, against real Postgres ---
@@ -326,7 +327,7 @@ async def test_summary_and_alerts_round_trip_through_get_incident(pool: asyncpg.
             "SELECT action, actor FROM audit_log WHERE target = $1 ORDER BY ts", "inc_it_001"
         )
     assert sorted(json.loads(ids) if isinstance(ids, str) else ids) == ["al_it_1", "al_it_2"]
-    assert [r["action"] for r in actions] == ["llm_summary", "alert"]
+    assert [r["action"] for r in actions] == ["open", "llm_summary", "alert"]
     assert {r["actor"] for r in actions} == {"inframind-pipeline"}
 
 

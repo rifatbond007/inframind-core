@@ -25,6 +25,9 @@ You turn the codebase into reproducible artifacts. **Production-scale deployment
 - Resource requests/limits for every container.
 - `/metrics` endpoint on every InfraMind service (Prometheus scrape).
 - **D9** — no Secret values reach the container image, the chart, the chart's `values.yaml`, or the testbed manifests. The change watcher reads `Secret` metadata only (D22).
+- **`secretRef` keys are named exactly like the variables the code reads** (the Deployments use `envFrom`). `REDIS_URL` and `POSTGRES_URL` belong there, not in `config`.
+- Rendering must fail for a `REDIS_URL` without a password (`allowUnauthenticatedRedis` overrides it) and for RBAC bound to the `default` ServiceAccount; `tests/helm-lint.sh` checks both.
+- `make helm-install` pipes secrets from `.env` (`testbed/credentials.sh chart-values`); never put one on a command line.
 
 ## When invoked
 

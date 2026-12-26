@@ -162,7 +162,7 @@ async def test_write_incident_rolls_back_on_failure(pool: FakePool) -> None:
 
 async def test_transition_incident_updates_state_and_writes_audit(pool: FakePool) -> None:
     """A successful transition writes both the state change and its audit row."""
-    pool.execute_result = "UPDATE 1"
+    pool.fetchrow_result = _incident_row()
     ok = await transition_incident(
         pool, "inc_001", new_state="acknowledged", actor="rifatbond007", audit_action="ack"
     )
@@ -176,8 +176,8 @@ async def test_transition_incident_updates_state_and_writes_audit(pool: FakePool
 
 
 async def test_transition_incident_returns_false_when_missing(pool: FakePool) -> None:
-    """Zero rows updated means "not found", not an error."""
-    pool.execute_result = "UPDATE 0"
+    """No such row means "not found", not an error."""
+    pool.fetchrow_result = None
     ok = await transition_incident(
         pool, "nope", new_state="acknowledged", actor="rifatbond007", audit_action="ack"
     )
@@ -188,7 +188,7 @@ async def test_transition_incident_returns_false_when_missing(pool: FakePool) ->
 
 async def test_transition_incident_records_the_actor(pool: FakePool) -> None:
     """D25: the audit row carries the GitHub username of whoever performed the action."""
-    pool.execute_result = "UPDATE 1"
+    pool.fetchrow_result = _incident_row()
     await transition_incident(
         pool, "inc_001", new_state="resolved", actor="moneem", audit_action="resolve"
     )
@@ -203,6 +203,7 @@ async def test_transition_incident_records_the_actor(pool: FakePool) -> None:
 
 
 async def test_transition_incident_raises_storage_unavailable(pool: FakePool) -> None:
+    pool.fetchrow_result = _incident_row()
     pool.fail_on_execute = 1
     with pytest.raises(StorageUnavailable):
         await transition_incident(

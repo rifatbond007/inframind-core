@@ -19,6 +19,8 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=/dev/null
 source "$REPO_ROOT/scripts/lib/log.sh"
+# shellcheck source=/dev/null
+source "$REPO_ROOT/scripts/lib/env.sh"
 INFRAMIND_SCRIPT_NAME="observe-fault"
 
 CR_FILE="${1:-}"
@@ -97,7 +99,7 @@ SIG_AFTER="$(last_id stream:signals)"; SIG_AFTER="${SIG_AFTER:-0-0}"
 GRA_AFTER="$(last_id stream:graph-updates)"; GRA_AFTER="${GRA_AFTER:-0-0}"
 START="$(date +%s)"
 
-INFRAMIND_ALERT_WEBHOOK_SECRET="${SMOKE_WEBHOOK_SECRET:-dev-secret}" INFRAMIND_API_PORT="$API_PORT" \
+INFRAMIND_ALERT_WEBHOOK_SECRET="${SMOKE_WEBHOOK_SECRET:-$(read_env_key INFRAMIND_ALERT_WEBHOOK_SECRET)}" INFRAMIND_API_PORT="$API_PORT" \
   "$PY" -m inframind.api.app >"$OUT/api.log" 2>&1 & PIDS+=($!)
 PROM_INTERVAL_S=10 "$PY" -m inframind.ingestion.prometheus >"$OUT/prometheus.log" 2>&1 & PIDS+=($!)
 LOKI_INTERVAL_S=10 "$PY" -m inframind.ingestion.loki >"$OUT/loki.log" 2>&1 & PIDS+=($!)

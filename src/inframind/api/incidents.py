@@ -15,17 +15,28 @@ from typing import Annotated, Any
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from inframind.api.deps import get_actor, require_pool
+from inframind.api.deps import (
+    get_actor,
+    reject_nul,
+    require_pool,
+    require_user,
+    storage_unavailable,
+)
 from inframind.storage import (
     IncidentDetail,
     StorageUnavailable,
+    TransitionRefused,
     get_incident,
     list_incidents,
     transition_incident,
 )
 from inframind.storage.incidents import IncidentState
 
-router = APIRouter(prefix="/incidents", tags=["incidents"])
+router = APIRouter(
+    prefix="/incidents",
+    tags=["incidents"],
+    dependencies=[Depends(require_user), Depends(reject_nul)],
+)
 
 PoolDep = Annotated[asyncpg.Pool, Depends(require_pool)]
 
@@ -92,10 +103,7 @@ async def list_route(
             cursor=cursor,
         )
     except StorageUnavailable as e:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(e),
-        ) from e
+        raise storage_unavailable(e) from e
     return {
         "items": [
             {
@@ -120,7 +128,7 @@ async def detail_route(incident_id: str, pool: PoolDep = None) -> dict[str, Any]
     try:
         detail = await get_incident(pool, incident_id)
     except StorageUnavailable as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
+        raise storage_unavailable(e) from e
     if detail is None:
         raise HTTPException(status_code=404, detail=f"incident {incident_id!r} not found")
     return _incident_response(detail)
@@ -134,7 +142,7 @@ async def _transition(
     actor: str,
     audit_action: str,
 ) -> dict[str, Any]:
-    """Move an incident to `new_state` and audit it; 404 when the id is unknown.
+    """Move an incident to `new_state` and audit it; 404 when the id is unknown, 409 when closed.
 
     The 503 is the D20 "refuse, don't silently drop" contract at the HTTP edge: a storage
     failure never becomes a fake 200.
@@ -143,8 +151,10 @@ async def _transition(
         ok = await transition_incident(
             pool, incident_id, new_state=new_state, actor=actor, audit_action=audit_action
         )
+    except TransitionRefused as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
     except StorageUnavailable as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
+        raise storage_unavailable(e) from e
     if not ok:
         raise HTTPException(status_code=404, detail=f"incident {incident_id!r} not found")
     return {"id": incident_id, "state": new_state}
@@ -156,7 +166,7 @@ async def ack_route(
     actor: Annotated[str, Depends(get_actor)],
     pool: PoolDep = None,
 ) -> dict[str, Any]:
-    """Mark an incident acknowledged. `X-Actor` must be a GitHub username (D25)."""
+    """Mark an incident acknowledged. `X-Actor` must be the authenticated user (D25)."""
     return await _transition(
         pool, incident_id, new_state="acknowledged", actor=actor, audit_action="ack"
     )
@@ -168,7 +178,7 @@ async def resolve_route(
     actor: Annotated[str, Depends(get_actor)],
     pool: PoolDep = None,
 ) -> dict[str, Any]:
-    """Mark an incident resolved. `X-Actor` must be a GitHub username (D25)."""
+    """Mark an incident resolved. `X-Actor` must be the authenticated user (D25)."""
     return await _transition(
         pool, incident_id, new_state="resolved", actor=actor, audit_action="resolve"
     )

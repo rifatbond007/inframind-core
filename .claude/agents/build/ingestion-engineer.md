@@ -37,6 +37,7 @@ may import FastAPI, so the route and its pure `alerts_to_signals` mapper live in
 - Never publish twice, never lose one: keep a cursor and a seen-set in `CollectorState` (`common/collector_state.py`) and mark a key only after its publish succeeded. The consumer deduplicates on `Signal.id`, but a re-read overlap creates new ids.
 - Redact free text with `common.redact` before it leaves the collector, and truncate after redacting (D9).
 - **Never** log full payloads at INFO. Redact obvious PII / secrets before any logging.
+- **Everything a backend returns has a limit.** Fetch with `common.http.get_json` (byte budget and overall deadline), cap counts and lengths, split a window the backend refuses, and skip one bad entry instead of failing the poll. Never move a cursor past data that was cut off.
 - PromQL scrape: 30 seconds default. Loki poll: 30 seconds. Trace poll: 30 seconds. (See proposal §3.2.1.)
 - **D21 — graph updates flow through a pinned stream.** The Jaeger / OTel collector **does not** mutate the service dependency graph directly. It emits a `GraphUpdate` event on the pinned Redis stream `stream:graph-updates` (one per observed parent-child span pair, batched at flush time). The **RCA worker** consumes that stream and applies updates to its in-memory `ServiceGraph`. Authoritative reference: `docs/standards/13-service-graph-contract.md` §13.4. Ingestion is the only writer on `stream:graph-updates`; no other module publishes there.
 

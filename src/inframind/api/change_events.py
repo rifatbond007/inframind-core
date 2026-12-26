@@ -12,10 +12,14 @@ from typing import Annotated, Any
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from inframind.api.deps import require_pool
+from inframind.api.deps import reject_nul, require_pool, require_user, storage_unavailable
 from inframind.storage import StorageUnavailable, list_change_events
 
-router = APIRouter(prefix="/change-events", tags=["change-events"])
+router = APIRouter(
+    prefix="/change-events",
+    tags=["change-events"],
+    dependencies=[Depends(require_user), Depends(reject_nul)],
+)
 
 PoolDep = Annotated[asyncpg.Pool, Depends(require_pool)]
 
@@ -40,7 +44,7 @@ async def list_route(
     try:
         events = await list_change_events(pool, start=start, end=end, service=service)
     except StorageUnavailable as e:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)) from e
+        raise storage_unavailable(e) from e
     return {"items": [e.model_dump(mode="json") for e in events]}
 
 

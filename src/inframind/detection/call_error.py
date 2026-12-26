@@ -24,6 +24,7 @@ from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Signal, Source, normalise_service
 from inframind.metrics import record_call_error
 
+from .base import Tracked
 from .config import ErrorSpikeParams
 from .error_spike import ErrorSpikeDetector, is_error_event
 
@@ -46,11 +47,11 @@ class CallErrorDetector:
 
     def __init__(self, params: ErrorSpikeParams | None = None) -> None:
         self._spike = ErrorSpikeDetector(params)
-        self._known: set[str] = set()
+        self._known: Tracked[str, bool] = Tracked()
 
     def update(self, signal: Signal) -> Anomaly | None:
         """Count a failing client call against its callee; fire on a spike."""
-        self._known.add(signal.service)
+        self._known.set(signal.service, True)
         if (
             signal.source is not Source.JAEGER
             or signal.attrs.get("kind") != "client"

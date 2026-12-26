@@ -63,6 +63,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from inframind.common import stream_keys
+from inframind.common.api_users import load_api_users
 from inframind.common.graph_update import GraphUpdate
 from inframind.common.lifecycle import redis_url
 from inframind.common.logging import get_logger
@@ -292,8 +293,8 @@ def read_graph(redis: Redis, end: datetime) -> ServiceGraph:
     return graph
 
 
-def fetch_changes_from_api(api_url: str) -> ChangeFetcher:
-    """A `ChangeFetcher` over the InfraMind API's `GET /change-events`."""
+def fetch_changes_from_api(api_url: str, auth: tuple[str, str] | None = None) -> ChangeFetcher:
+    """A `ChangeFetcher` over the InfraMind API's `GET /change-events`, logging in with `auth`."""
 
     def fetch(start: datetime, end: datetime) -> list[ChangeEvent]:
         import httpx
@@ -303,6 +304,7 @@ def fetch_changes_from_api(api_url: str) -> ChangeFetcher:
                 f"{api_url.rstrip('/')}/change-events",
                 params={"start": start.isoformat(), "end": end.isoformat()},
                 timeout=10.0,
+                auth=auth,
             )
             response.raise_for_status()
             items = response.json()["items"]
@@ -465,7 +467,11 @@ class LiveRunner:
         fetch_changes: ChangeFetcher | None = None,
     ) -> None:
         self._params = params or EvalParams()
-        self._fetch_changes = fetch_changes or fetch_changes_from_api(self._params.api_url)
+        # The first configured API user; without one the pre-fault probe fails with the 401/503.
+        api_auth = next(iter(load_api_users().items()), None)
+        self._fetch_changes = fetch_changes or fetch_changes_from_api(
+            self._params.api_url, api_auth
+        )
         self._run = run_command or _subprocess_runner
         if run_command is None and shutil.which("kubectl") is None:
             raise WrongKubeContext("kubectl not on PATH; refusing to run live scenarios")

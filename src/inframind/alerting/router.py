@@ -64,7 +64,10 @@ class AlertRouter:
 
     def __init__(self, params: AlertingParams | None = None) -> None:
         self._params = params or AlertingParams()
-        self._dedup = DedupTracker(window_s=self._params.dedup_window_s)
+        self._dedup = DedupTracker(
+            window_s=self._params.dedup_window_s,
+            max_per_window=self._params.max_alerts_per_window,
+        )
 
     def should_dispatch(self, incident: Incident) -> bool:
         """True iff `dispatch` would alert for `incident` now. Has no side effects.

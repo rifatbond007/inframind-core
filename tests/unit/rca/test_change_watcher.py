@@ -119,6 +119,7 @@ def test_secret_data_change_is_one_event_and_carries_no_value() -> None:
         "occurred_at",
         "revision",
         "prev_revision",
+        "namespace",
     }
 
 

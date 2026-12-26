@@ -10,7 +10,9 @@ like a live run (D6).
 Publishing is rate-absorbing. A snapshot goes out on open, on a severity increase, when a new
 service joins, on acknowledge/resolve/expire, and otherwise at most once per `update_interval_s`
 when evidence changed. `revision` counts publishes. Retained anomalies are capped per detector,
-then overall, so one noisy detector cannot evict the others' evidence.
+then overall, so one noisy detector cannot evict the others' evidence. An incident lists at most
+`max_services` services, and an anomaly already older than the cooldown opens nothing: its
+incident would be resolved by the same tick.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from datetime import datetime
 from inframind.common.anomaly import Anomaly
 from inframind.common.ids import new_ulid
 from inframind.common.incident import Incident, IncidentState
+from inframind.common.logging import get_logger
 from inframind.common.signal import Severity, Signal
 from inframind.detection.freeze import BaselineFreezeCoordinator
 from inframind.metrics import record_incident_opened
@@ -29,6 +32,8 @@ from .config import CorrelationParams
 from .fingerprint import fingerprint
 from .state_machine import transition
 from .window import choose_incident
+
+log = get_logger(__name__)
 
 _RANK = {Severity.INFO: 0, Severity.WARNING: 1, Severity.CRITICAL: 2}
 
@@ -71,6 +76,7 @@ class IncidentTracker:
         max_anomalies: int = 50,
         max_per_detector: int = 10,
         max_signals: int = 200,
+        max_services: int = 50,
     ) -> None:
         self._coordinator = coordinator
         self._params = params or CorrelationParams()
@@ -79,7 +85,9 @@ class IncidentTracker:
         self._max_anomalies = max_anomalies
         self._max_per_detector = max_per_detector
         self._max_signals = max_signals
+        self._max_services = max_services
         self._active: dict[str, _Record] = {}
+        self._now: datetime | None = None  # the newest signal time seen
 
     @property
     def open_services(self) -> frozenset[str]:
@@ -93,12 +101,28 @@ class IncidentTracker:
             record = choose_incident(
                 list(self._active.values()), anomaly.service, anomaly.ts, self._params.window_s
             )
+        stale = (
+            self._now is not None
+            and (self._now - anomaly.ts).total_seconds() >= self._params.cooldown_s
+        )
+        self._now = anomaly.ts if self._now is None else max(self._now, anomaly.ts)
         if record is None:
+            if stale:
+                log.warning(
+                    "anomaly_ignored_stale",
+                    service=anomaly.service,
+                    detector=anomaly.detector,
+                    ts=anomaly.ts.isoformat(),
+                )
+                return []
             record = self._open(anomaly)
             self._renew(record, anomaly.ts)
             return [self._snapshot(record, at=anomaly.ts)]
 
-        new_service = anomaly.service not in record.service_set
+        new_service = (
+            anomaly.service not in record.service_set
+            and len(record.service_set) < self._max_services
+        )
         before = record.severity
         self._add(record, anomaly)
         record.severity = self._classify(record)
@@ -128,6 +152,7 @@ class IncidentTracker:
 
     def tick(self, now: datetime) -> list[Incident]:
         """Expire or resolve incidents, keep the rest frozen; return the snapshots to publish."""
+        self._now = now if self._now is None else max(self._now, now)
         out: list[Incident] = []
         # A service renewed in this tick stays frozen for the rest of it (`_release` keeps any
         # service an active record holds), so renewing it again would only repeat the call.
@@ -166,7 +191,8 @@ class IncidentTracker:
         return record
 
     def _add(self, record: _Record, anomaly: Anomaly) -> None:
-        record.service_set.add(anomaly.service)
+        if len(record.service_set) < self._max_services:
+            record.service_set.add(anomaly.service)
         record.anomaly_count += 1
         record.anomalies = self._retain([*record.anomalies, anomaly])
         if anomaly.signal_id not in record.signals:  # one sample can fire several detectors
@@ -224,6 +250,8 @@ class IncidentTracker:
         return kept[-self._max_anomalies :]
 
     def _snapshot(self, record: _Record, *, at: datetime) -> Incident:
+        # An anomaly can be older than the incident; the snapshot's time never runs backwards.
+        at = max(at, record.opened_at, record.last_published_at or at)
         record.revision += 1
         record.last_published_at = at
         record.dirty = False

@@ -29,8 +29,11 @@ if ! helm lint "$CHART_DIR" --strict; then
     exit 1
 fi
 
+# A REDIS_URL without a password is refused, so rendering needs one.
+RENDER=(helm template test-release "$CHART_DIR" --set "secretRef.REDIS_URL=redis://:lint@redis:6379/0")
+
 echo "helm-lint: rendering $CHART_DIR"
-if ! helm template test-release "$CHART_DIR" > "$WORKDIR/rendered.yaml"; then
+if ! "${RENDER[@]}" > "$WORKDIR/rendered.yaml"; then
     echo "helm-lint: helm template failed" >&2
     exit 1
 fi
@@ -39,7 +42,7 @@ fi
 # values.yaml during a refactor, this catches it before CI does.
 if grep -q "stringData:" "$WORKDIR/rendered.yaml"; then
     if awk '/^---$/{f=0} /^kind: Secret/{f=1} f' "$WORKDIR/rendered.yaml" \
-        | grep -E "^\s*(llm-api-key|inframind-alert-webhook-secret):" \
+        | grep -E "^\s*(LLM_API_KEY|INFRAMIND_ALERT_WEBHOOK_SECRET|INFRAMIND_API_USERS|POSTGRES_URL):" \
         | grep -vE ':\s*""\s*$' \
         | grep -q .; then
         echo "helm-lint: Secret has non-empty stringData; refusing to merge" >&2
@@ -63,5 +66,18 @@ for kind in Role RoleBinding ServiceAccount ConfigMap Secret Service; do
         exit 1
     fi
 done
+
+# These value sets must be refused, each for its own reason.
+refuse() { # $1: expected message, rest: the command
+    local want="$1" out
+    shift
+    if out="$("$@" 2>&1)" || ! grep -qF "$want" <<<"$out"; then
+        echo "helm-lint: expected a refusal mentioning '$want'" >&2
+        exit 1
+    fi
+}
+refuse "must carry a password" helm template t "$CHART_DIR"
+refuse "must carry a password" helm template t "$CHART_DIR" --set secretRef.REDIS_URL=redis://redis:6379/0
+refuse "needs serviceAccount.name" "${RENDER[@]}" --set serviceAccount.create=false
 
 echo "helm-lint: OK ($COUNT Deployments, $(wc -l < "$WORKDIR/rendered.yaml") lines rendered)"

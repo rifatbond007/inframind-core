@@ -125,6 +125,14 @@ payload. A closed incident calls `router.forget`. `write_incident` never overwri
 `summary_text` or `alerts`, and a human `acknowledged`/`resolved` state outranks a later
 pipeline revision that still reports `open`.
 
+The provider can neither block nor starve this chain. One explanation has an overall deadline
+(`INFRAMIND_LLM_DEADLINE_S`, 60 s), and while a call that overran still hangs no second one starts;
+calls are capped per hour (`INFRAMIND_LLM_MAX_CALLS_PER_HOUR`, 60); an incident whose top service
+keeps changing is re-explained by the LLM three times and by the template after that. A summary
+that cannot be stored never costs the alert. Storage errors say whether a retry can help:
+`StorageUnavailable` is transient and is redelivered, `StorageRejected` (Postgres refused the
+data) is not, and after five such failures the bus moves the entry to `dead:<stream>:<group>`.
+
 This is the simplest correct reading of D20 ("storage is the source of truth, the bus is
 the conduit") and it avoids a D-change to the pinned stream keys in
 `common/stream_keys.py` — renaming or adding one is a locked decision requiring supervisor
@@ -154,10 +162,13 @@ first-look SLA).
 - The tracker is **process-local**, with an injectable clock. The durable mirror is the
   `alerts` table. A restart can re-fire an alert; it can never miss one.
 - `forget(incident_id)` drops state when the incident is resolved.
+- **At most `max_alerts_per_window` alerts (default 30) across all incidents** per window. An
+  incident held back alerts with its next revision once there is room.
 
 ## 06b.6 The actor header (D25)
 
-`POST /incidents/{id}/ack` and `/resolve` require `X-Actor: <github_username>`.
+`POST /incidents/{id}/ack` and `/resolve` require `X-Actor: <github_username>`, and it must be the
+user who authenticated (06b.8), so nobody can sign for someone else.
 
 The API validates it is a GitHub username and rejects:
 
@@ -168,9 +179,10 @@ The API validates it is a GitHub username and rejects:
 | contains `copilot`/`claude`/`gpt`/`cursor`/`codex`/`puku` | 400 | An AI tool is not a person (D25). |
 | ends in `[bot]` | 400 | A bot is not a human. |
 | longer than 39 chars | 400 | GitHub's username ceiling. |
+| not the authenticated user | 403 | The audit log names whoever logged in. |
 
-The check is deliberately narrow — it is an audit-log integrity control, not a general
-identity system. The value is written verbatim into `audit_log.actor`.
+The header adds no identity of its own; it stays required because a web page on another site
+cannot send it, so it cannot use a login stored in the browser.
 
 ## 06b.7 The alert payload
 
@@ -189,12 +201,25 @@ populates them.
 
 ## 06b.8 HTTP surface
 
+The routes below need HTTP Basic credentials: a GitHub username and that person's token from
+`INFRAMIND_API_USERS`. Missing or wrong credentials are 401; with no users configured every route
+is 503, never open. `/healthz`, `/readyz` and `/metrics` stay open for probes and Prometheus.
+
 | Route | Auth | Failure modes |
 |---|---|---|
-| `GET /incidents` | none | 503 if storage is down |
-| `GET /incidents/{id}` | none | 404 if absent, 503 if storage is down |
-| `POST /incidents/{id}/ack` | `X-Actor` | 400 bad actor, 404 absent, 503 storage down |
-| `POST /incidents/{id}/resolve` | `X-Actor` | 400 bad actor, 404 absent, 503 storage down |
+| `GET /incidents` | login | 503 if storage is down |
+| `GET /incidents/{id}` | login | 404 if absent, 503 if storage is down |
+| `POST /incidents/{id}/ack` | login + `X-Actor` | 400 bad actor, 403 not the user, 404 absent, 409 already closed, 503 storage down |
+| `POST /incidents/{id}/resolve` | login + `X-Actor` | 400 bad actor, 403 not the user, 404 absent, 409 expired, 503 storage down |
+
+The correlation state machine (06c.7) decides whether a transition is allowed; asking for the
+state the incident already has is a no-op. The audit row's `before` holds the replaced state and
+`closed_at`. The pipeline's own opens and closes are audited too. A 503 says only "storage
+unavailable"; the driver's text is in the log. A NUL character in a parameter is 422.
+
+Every route answers only to a `Host` that is an IP address, `localhost`, a single-label or
+cluster-internal name, or listed in `INFRAMIND_API_ALLOWED_HOSTS`; anything else is 421. That stops
+a web page from reaching a local API through DNS rebinding.
 
 There is deliberately **no PATCH and no DELETE** on an incident. State transitions are
 explicit verbs, each instrumented with an audit row. A generic mutation endpoint would let
@@ -205,7 +230,7 @@ audit row that says *why*.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `POSTGRES_URL` | `postgresql://inframind:inframind@localhost:5432/inframind` | The DSN. Owned by `docker-compose.yml`. |
+| `POSTGRES_URL` | `postgresql://inframind:inframind@localhost:5432/inframind` | The DSN. `docker-compose.yml` builds its own from the generated `POSTGRES_PASSWORD` in `.env`. |
 | `INFRAMIND_STORAGE_POOL_MIN_SIZE` | 2 | asyncpg min connections. |
 | `INFRAMIND_STORAGE_POOL_MAX_SIZE` | 10 | asyncpg max connections. |
 | `INFRAMIND_STORAGE_COMMAND_TIMEOUT_S` | 10.0 | Per-statement timeout. |
@@ -215,7 +240,9 @@ audit row that says *why*.
 | `INFRAMIND_ALERTING_DEDUP_WINDOW_S` | 300.0 | Dedup window. |
 | `INFRAMIND_ALERTING_CONSOLE_ENABLED` | true | Emit to the JSON logger. |
 | `INFRAMIND_ALERTING_WEBHOOK_URL` | `""` | Empty means the webhook sink is skipped. |
-| `INFRAMIND_ALERTING_WEBHOOK_TIMEOUT_S` | 5.0 | Webhook HTTP timeout. |
+| `INFRAMIND_ALERTING_WEBHOOK_TIMEOUT_S` | 5.0 | Deadline for the whole webhook exchange. |
+| `INFRAMIND_ALERTING_MAX_ALERTS_PER_WINDOW` | 30 | Alerts across all incidents per dedup window. |
+| `INFRAMIND_API_ALLOWED_HOSTS` | `""` | Extra host names the API answers to, comma-separated. |
 
 **Table names are not configurable.** The schema is versioned in `schema.py`; renaming a
 table is a D-change, not an env var.

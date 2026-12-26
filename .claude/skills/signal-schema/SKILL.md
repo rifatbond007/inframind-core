@@ -10,6 +10,7 @@ description: The unified Signal Pydantic model. Source of truth for ingestion an
 Before implementing or changing collectors, detectors, or bus payloads:
 
 1. Read the standards file and [`docs/surface-map.md`](../../../docs/surface-map.md) for wire shapes.
-2. Add or update unit tests when the schema changes.
+2. Free text is cleaned (`validation.clean_text`) and lengths are capped at the model; keep that for any new field.
+3. Add or update unit tests when the schema changes.
 
 Implementation lives in `src/inframind/common/` (`signal.py`, `graph_update.py`, `redact.py`; Phase P2/P3).

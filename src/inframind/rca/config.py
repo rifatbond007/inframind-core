@@ -34,6 +34,11 @@ class RCAParams:
     decay_half_life_s: float = 300.0
     snapshot_interval_s: float = 60.0
     low_confidence_multiplier: float = 0.1
+    # Bounds on what telemetry can make the graph hold (section 13.4): an edge unseen for
+    # `edge_ttl_s` is dropped, and past `max_edges` the least useful edges go first.
+    edge_ttl_s: float = 86_400.0
+    max_edges: int = 5_000
+    max_walk_services: int = 500
 
     # Change correlation `w4` (standard 14.7): how far before `opened_at` a change still counts.
     # Set by the unprefixed `CHANGE_CORRELATION_PRE_WINDOW_S` that standard 14 documents.

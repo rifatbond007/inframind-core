@@ -14,7 +14,7 @@ namespace and resource kind, and turns each relevant mutation into one `ChangeEv
 
 Status-only updates never count: a workload or ConfigMap is compared by a digest of the
 filtered field only. A rolling update that replaces five pods is one event (one new
-template), and every event is deduplicated by ``(resource, revision)`` in `ChangeLog`.
+template), and every event is deduplicated by ``(namespace, resource, revision)`` in `ChangeLog`.
 
 **Secrets are watched as `PartialObjectMetadata`** (D9): the API server never sends the
 watcher a Secret's data, so no value can be read, logged or stored. A Secret counts as
@@ -24,6 +24,11 @@ that trade is deliberate, the alternative is reading ``.data``.
 
 HPA scaling: an ``autoscaling/v2`` HPA has no ``.spec.replicas``, so "scaling" is a change of
 ``.status.desiredReplicas``, the replica count the HPA asks of its target.
+
+Object contents are written by whoever can create objects in a watched namespace, so the LIST is
+read in pages of bounded size, a watch line has a size limit, a notification that cannot be
+decoded is skipped, and no error ends a watch for good. A relist after an error compares with the
+state already held and reports what changed in between.
 
 The initial LIST seeds the comparison state silently: the watcher records what changes
 while it watches and never reconstructs history (standard 14.9). A ``410 Gone`` watch
@@ -47,7 +52,7 @@ import os
 import tempfile
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -56,6 +61,7 @@ from typing import Any
 import httpx
 import yaml
 
+from inframind.common.http import MAX_RESPONSE_BYTES, ResponseTooLarge, get_json
 from inframind.common.logging import get_logger
 from inframind.common.signal import UNKNOWN_SERVICE, normalise_service
 from inframind.common.time import utcnow
@@ -73,6 +79,10 @@ _PARTIAL_LIST = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v
 _PARTIAL_ONE = "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1"
 _MAX_BACKOFF_S = 60.0
 _MIN_WATCH_S = 1.0
+#: Objects per LIST page: 20 objects at the API server's 1 MiB limit fit the byte budget.
+_LIST_PAGE = 20
+_LIST_PAGE_METADATA = 500
+_MAX_LINE_BYTES = 16 * 1024 * 1024
 
 
 # --- what is watched --------------------------------------------------------------------
@@ -179,6 +189,7 @@ def change_event_for(
     new: ObjectState,
     *,
     now: datetime,
+    namespace: str | None = None,
 ) -> ChangeEvent | None:
     """The `ChangeEvent` for a watch notification, or None when it is not a change.
 
@@ -201,6 +212,7 @@ def change_event_for(
         occurred_at=now,
         revision=new.revision,
         prev_revision=old.revision if old else None,
+        namespace=namespace,
     )
 
 
@@ -218,11 +230,11 @@ class ChangeLog:
     retention_s: float = 3600.0
     max_events: int = 10_000
     _events: deque[ChangeEvent] = field(default_factory=deque)
-    _keys: set[tuple[str, str | None]] = field(default_factory=set)
+    _keys: set[tuple[str | None, str, str | None]] = field(default_factory=set)
 
     def add(self, event: ChangeEvent) -> bool:
-        """Append `event` unless its ``(resource, revision)`` is already held. True if added."""
-        key = (event.resource, event.revision)
+        """Append `event` unless the same revision of the same object is held. True if added."""
+        key = (event.namespace, event.resource, event.revision)
         if key in self._keys:
             return False
         self._events.append(event)
@@ -248,7 +260,7 @@ class ChangeLog:
             self._events[0].occurred_at < cutoff or len(self._events) > self.max_events
         ):
             old = self._events.popleft()
-            self._keys.discard((old.resource, old.revision))
+            self._keys.discard((old.namespace, old.resource, old.revision))
 
 
 # --- API access ---------------------------------------------------------------------------
@@ -450,12 +462,12 @@ class ChangeWatcher:
                             await asyncio.wait_for(stop.wait(), timeout=_MIN_WATCH_S)
             except _Gone:
                 log.info("change_watcher_relist", namespace=namespace, kind=spec.kind)
-            except (httpx.HTTPError, ValueError, KeyError) as e:
+            except Exception as e:  # nothing may end a watch for good; cancellation still does
                 log.warning(
                     "change_watcher_error",
                     namespace=namespace,
                     kind=spec.kind,
-                    error=str(e),
+                    error=str(e) or repr(e),
                     retry_in_s=backoff,
                 )
                 with contextlib.suppress(TimeoutError):
@@ -466,15 +478,53 @@ class ChangeWatcher:
         return f"{spec.api_prefix}/namespaces/{namespace}/{spec.plural}"
 
     async def list_once(self, client: httpx.AsyncClient, namespace: str, spec: WatchedKind) -> str:
-        """LIST and seed the comparison state silently. Returns the list's resourceVersion."""
+        """LIST page by page into the comparison state. Returns the list's resourceVersion.
+
+        The first LIST is silent. On a later one (after an error or a 410) an object whose
+        state differs from the one held changed while nobody watched, and is reported.
+
+        Raises:
+            _Gone: the continue token expired; the caller starts over.
+        """
         headers = {"Accept": _PARTIAL_LIST} if spec.metadata_only else {}
-        response = await client.get(self._path(namespace, spec), headers=headers)
-        response.raise_for_status()
-        body = response.json()
-        for obj in body.get("items") or []:
-            name = _meta(obj).get("name")
-            if name:
-                self._state[(namespace, spec.kind, name)] = object_state(spec, obj)
+        limit = _LIST_PAGE_METADATA if spec.metadata_only else _LIST_PAGE
+        listed: set[str] = set()
+        token = ""
+        while True:
+            params: dict[str, str | int] = {"limit": limit}
+            if token:
+                params["continue"] = token
+            try:
+                body = await get_json(
+                    client,
+                    self._path(namespace, spec),
+                    params,
+                    headers=headers,
+                    max_bytes=MAX_RESPONSE_BYTES,
+                )
+            except ResponseTooLarge:
+                if limit == 1:
+                    raise
+                limit = 1
+                continue
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 410:
+                    raise _Gone from e
+                raise
+            for obj in body.get("items") or []:
+                name = _meta(obj).get("name")
+                if name:
+                    listed.add(name)
+                    if (namespace, spec.kind, name) in self._state:
+                        await self._observe(namespace, spec, name, obj)
+                    else:
+                        self._state[(namespace, spec.kind, name)] = object_state(spec, obj)
+            token = str(_meta(body).get("continue") or "")
+            if not token:
+                break
+        for key in [k for k in self._state if k[:2] == (namespace, spec.kind)]:
+            if key[2] not in listed:
+                del self._state[key]
         return str(_meta(body).get("resourceVersion", ""))
 
     async def watch_once(
@@ -498,10 +548,20 @@ class ChangeWatcher:
             if response.status_code == 410:
                 raise _Gone
             response.raise_for_status()
-            async for line in response.aiter_lines():
-                if not line.strip():
+            async for line in _lines(response):
+                try:
+                    notification = json.loads(line)
+                    if not isinstance(notification, dict):
+                        raise ValueError("not an object")
+                except (ValueError, RecursionError) as e:
+                    log.warning(
+                        "change_notification_skipped",
+                        namespace=namespace,
+                        kind=spec.kind,
+                        error=str(e)[:200],
+                    )
                     continue
-                rv = await self.handle(namespace, spec, json.loads(line), rv)
+                rv = await self.handle(namespace, spec, notification, rv)
         return rv
 
     async def handle(
@@ -522,10 +582,18 @@ class ChangeWatcher:
         if kind == "DELETED":
             self._state.pop(key, None)
             return new_rv
+        await self._observe(namespace, spec, name, obj)
+        return new_rv
+
+    async def _observe(
+        self, namespace: str, spec: WatchedKind, name: str, obj: Mapping[str, Any]
+    ) -> None:
+        """Compare `obj` with the state held for it, keep the new state, report a change."""
+        key = (namespace, spec.kind, name)
         new = object_state(spec, obj)
         old = self._state.get(key)
         self._state[key] = new
-        event = change_event_for(spec, obj, old, new, now=self._now())
+        event = change_event_for(spec, obj, old, new, now=self._now(), namespace=namespace)
         if event is not None and self._log.add(event):
             log.info(
                 "change_event",
@@ -539,7 +607,30 @@ class ChangeWatcher:
                     await self._on_change(event)
                 except Exception as e:  # persistence must never stop the watch
                     log.warning("change_event_persist_failed", error=str(e))
-        return new_rv
+
+
+async def _lines(response: httpx.Response) -> AsyncIterator[bytes]:
+    """The non-empty lines of a watch stream, split on the newline byte only.
+
+    `aiter_lines` also splits on U+0085 and friends, which the API server sends raw inside
+    strings, and would cut one notification into two broken ones.
+
+    Raises:
+        ValueError: a line is over `_MAX_LINE_BYTES`.
+    """
+    buffer = bytearray()
+    async for chunk in response.aiter_bytes():
+        *complete, rest = chunk.split(b"\n")
+        for part in complete:
+            buffer += part
+            if buffer.strip():
+                yield bytes(buffer)
+            buffer.clear()
+        buffer += rest
+        if len(buffer) > _MAX_LINE_BYTES:
+            raise ValueError(f"watch line over {_MAX_LINE_BYTES} bytes")
+    if buffer.strip():
+        yield bytes(buffer)
 
 
 def build_change_watcher(

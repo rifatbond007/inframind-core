@@ -8,3 +8,7 @@ data:
   {{- range $key, $value := .Values.config }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}
+  {{- if .Values.ingress.enabled }}
+  # The API answers only to names it knows (DNS rebinding).
+  INFRAMIND_API_ALLOWED_HOSTS: {{ range $i, $h := .Values.ingress.hosts }}{{ if $i }},{{ end }}{{ $h.host }}{{ end }}
+  {{- end }}

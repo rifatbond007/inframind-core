@@ -52,7 +52,7 @@ KPS_CHART_VERSION    ?= 55.7.0
 LOKI_CHART_VERSION   ?= 6.21.0
 JAEGER_CHART_VERSION ?= 3.3.0
 ALLOY_CHART_VERSION  ?= 1.13.1
-CHAOS_MESH_CHART_VERSION ?= 2.7.2
+CHAOS_MESH_CHART_VERSION ?= 2.7.3
 TESTBED_NS           ?= monitoring
 # Online Boutique is vendored from github.com/GoogleCloudPlatform/microservices-demo
 # tag v0.10.7 (see testbed/boutique/base/ORIGIN.txt).
@@ -105,9 +105,16 @@ test-all: ## run all tests including integration
 # the cluster side. The recipe just runs Compose (no k8s dependency)
 # after the deps land.
 .PHONY: up
-up: kind obs boutique chaos watcher-kubeconfig ## bring up Compose + the full testbed chain
+up: credentials kind obs boutique chaos watcher-kubeconfig ## bring up Compose + the full testbed chain
+	@bash testbed/credentials.sh gateway
+	$(COMPOSE) up -d --wait postgres
+	@bash testbed/credentials.sh sync
 	$(COMPOSE) up -d
 	@echo "Stack + testbed up. Try: make smoke-testbed"
+
+.PHONY: credentials
+credentials: ## write random passwords and secrets to .env (keeps the ones you set)
+	@bash testbed/credentials.sh init
 
 .PHONY: watcher-kubeconfig
 watcher-kubeconfig: ## read-only kubeconfig for the compose rca change watcher (D22)
@@ -115,7 +122,7 @@ watcher-kubeconfig: ## read-only kubeconfig for the compose rca change watcher (
 	 TESTBED_KUBECONFIG=$(TESTBED_KUBECONFIG) testbed/kind/watcher-kubeconfig.sh
 
 .PHONY: down
-down: ## stop Compose + delete the kind cluster (full reset, incl. volumes)
+down: credentials ## stop Compose + delete the kind cluster (full reset, incl. volumes)
 	$(COMPOSE) down -v
 	@# No `#` comments inside the backslash-continued block below: make joins
 	@# the lines into one, so the first `#` would comment out the rest and the
@@ -204,7 +211,7 @@ kind-delete: ## delete the inframind cluster (unconditional; make down guards it
 	@kind delete cluster --name $(TESTBED_CLUSTER_NAME) --kubeconfig $(TESTBED_KUBECONFIG)
 
 .PHONY: obs
-obs: kind helm-check ## install observability stack (kube-prometheus-stack + Loki + Jaeger + Alloy) into the kind cluster
+obs: credentials kind helm-check ## install observability stack (kube-prometheus-stack + Loki + Jaeger + Alloy) into the kind cluster
 	@KPS_CHART_VERSION=$(KPS_CHART_VERSION) \
 	 LOKI_CHART_VERSION=$(LOKI_CHART_VERSION) \
 	 JAEGER_CHART_VERSION=$(JAEGER_CHART_VERSION) \
@@ -302,7 +309,7 @@ observe-fault: ## watch the ingestion paths during one chaos fault: make observe
 	exit $$rc
 
 .PHONY: smoke-detection
-smoke-detection: ## verify the P4 gate live: a burst becomes one incident, baselines freeze, it resolves (~7 min, needs `make up`)
+smoke-detection: ## verify the P4 gate live: a burst becomes one incident, baselines freeze, it resolves (~8 min, needs `make up`)
 	$(PY) testbed/smoke_detection.py
 
 .PHONY: smoke-rca
@@ -364,11 +371,13 @@ eval-ablation: ## the four locked ablations on the dev set (asserts the D1 no-ll
 
 EVAL_SET ?= dev
 SCENARIO ?=
+# The recorder logs in to the API (GET /change-events) with the first user in .env.
+API_USERS_ENV = INFRAMIND_API_USERS="$${INFRAMIND_API_USERS:-$$(sed -n 's/^INFRAMIND_API_USERS=//p' .env 2>/dev/null | tail -n1)}"
 eval-live: ## human-run: record real fixtures on kind-inframind (EVAL_SET=dev|test|all, SCENARIO=<id>). Needs `make up`.
-	$(PY) -m inframind.evaluation.runner.main --set $(EVAL_SET) --live $(if $(SCENARIO),--scenario $(SCENARIO))
+	@$(API_USERS_ENV) $(PY) -m inframind.evaluation.runner.main --set $(EVAL_SET) --live $(if $(SCENARIO),--scenario $(SCENARIO))
 
 eval-live-soak: ## human-run: record the 45-min fault-free soak window (D6). Needs `make up` + `make loadgen-on`.
-	$(PY) -m inframind.evaluation.runner.main --soak --live
+	@$(API_USERS_ENV) $(PY) -m inframind.evaluation.runner.main --soak --live
 
 .PHONY: paper
 paper: ## build the paper artifact (not implemented yet — Phase P9)
@@ -419,7 +428,7 @@ hadolint: ## lint the Dockerfile (blocking at warning severity, matching CI)
 .PHONY: chart-lint
 chart-lint: helm-check ## helm lint + template render + the four-Deployment / no-secret guards
 	bash $(CHART_DIR)/tests/helm-lint.sh
-	helm template inframind $(CHART_DIR) > /tmp/inframind-rendered.yaml
+	helm template inframind $(CHART_DIR) --set secretRef.REDIS_URL=redis://:lint@redis:6379/0 > /tmp/inframind-rendered.yaml
 	@echo "chart-lint: rendered to /tmp/inframind-rendered.yaml"
 
 .PHONY: chart-package
@@ -432,8 +441,11 @@ image-load: kind-check ## load inframind:dev into kind-inframind (no registry ne
 	kind load docker-image inframind:dev --name $(TESTBED_CLUSTER_NAME)
 
 .PHONY: helm-install
+helm-install: SHELL := /bin/bash -o pipefail
 helm-install: helm-check ## install (or upgrade) the chart into kind-inframind
-	helm upgrade --install inframind $(CHART_DIR) \
+	@# Secrets come from .env through a pipe, never a command line.
+	bash testbed/credentials.sh chart-values | \
+	helm upgrade --install inframind $(CHART_DIR) -f - \
 	  --kubeconfig $(TESTBED_KUBECONFIG) \
 	  --namespace $(APP_NAMESPACE) \
 	  --create-namespace \

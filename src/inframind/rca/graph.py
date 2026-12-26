@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +96,8 @@ class ServiceGraph:
         self._edges: dict[tuple[str, str], _Edge] = {}
         # service -> set of callers (reverse index for predecessors)
         self._callers: dict[str, set[str]] = {}
+        # service -> set of callees (forward index, so a walk costs each node's own degree)
+        self._callees: dict[str, set[str]] = {}
         self._version: int = 0
         self._updated_at: datetime = utcnow()
 
@@ -120,8 +122,7 @@ class ServiceGraph:
         edge = self._edges.get((caller, callee))
         if edge is None:
             edge = _Edge()
-            self._edges[(caller, callee)] = edge
-            self._callers.setdefault(callee, set()).add(caller)
+            self._add_edge(caller, callee, edge)
 
         # A single latency sample approximates p95 for the edge; log(call_count) is folded in
         # via the observation count so a frequently-called edge dominates a rarely-called one.
@@ -140,7 +141,7 @@ class ServiceGraph:
     def successors(self, service: str) -> list[str]:
         """Services called by `service` (its callees), in deterministic sorted order."""
         s = normalise_service(service)
-        return sorted(callee for (caller, callee) in self._edges if caller == s)
+        return sorted(self._callees.get(s, set()))
 
     def predecessors(self, service: str) -> list[str]:
         """Services that call `service` (its callers), in deterministic sorted order."""
@@ -244,8 +245,7 @@ class ServiceGraph:
             key = (caller, callee)
             if key in self._edges:
                 continue
-            self._edges[key] = _Edge(stub=True)
-            self._callers.setdefault(callee, set()).add(caller)
+            self._add_edge(caller, callee, _Edge(stub=True))
         self._version += 1
 
     def _load_snapshot(self) -> None:
@@ -262,7 +262,7 @@ class ServiceGraph:
                 if _is_invalid_pair(caller, callee):
                     continue
                 last_observed = raw.get("last_observed_at")
-                self._edges[(caller, callee)] = _Edge(
+                edge = _Edge(
                     weight=float(raw["weight"]),
                     observations=int(raw["observations"]),
                     last_observed_at=(
@@ -270,12 +270,66 @@ class ServiceGraph:
                     ),
                     stub=bool(raw.get("stub", False)),
                 )
-                self._callers.setdefault(callee, set()).add(caller)
+                self._add_edge(caller, callee, edge)
             self._version += 1
         except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError) as e:
             log.error("graph_snapshot_unreadable", path=str(self._seed_path), error=str(e))
             self._edges.clear()
             self._callers.clear()
+            self._callees.clear()
+
+    def _add_edge(self, caller: str, callee: str, edge: _Edge) -> None:
+        """Insert an edge and index it, first making room when the graph is full."""
+        if len(self._edges) >= self._params.max_edges:
+            self._evict()
+        self._edges[(caller, callee)] = edge
+        self._callers.setdefault(callee, set()).add(caller)
+        self._callees.setdefault(caller, set()).add(callee)
+
+    def _drop_edge(self, caller: str, callee: str) -> None:
+        """Remove an edge from the graph and from both indexes."""
+        del self._edges[(caller, callee)]
+        for index, node, other in (
+            (self._callers, callee, caller),
+            (self._callees, caller, callee),
+        ):
+            index[node].discard(other)
+            if not index[node]:
+                del index[node]
+
+    def _evict(self) -> None:
+        """Drop a tenth of the edges: under-observed ones first, then the longest unseen."""
+        minimum = self._params.min_observations
+
+        def usefulness(key: tuple[str, str]) -> tuple[bool, float, tuple[str, str]]:
+            edge = self._edges[key]
+            seen = edge.last_observed_at.timestamp() if edge.last_observed_at else 0.0
+            return edge.observations >= minimum, seen, key
+
+        count = max(1, len(self._edges) // 10)
+        for key in sorted(self._edges, key=usefulness)[:count]:
+            self._drop_edge(*key)
+        log.warning("graph_full_evicted", evicted=count, max_edges=self._params.max_edges)
+
+    def prune(self, now: datetime | None = None) -> int:
+        """Drop edges unseen for `edge_ttl_s`; returns how many. Weights are untouched.
+
+        The RCA worker calls this with every snapshot. It is much slower than `decay`'s
+        two half-lives on purpose: a call to a dead service produces no new samples, and the
+        edge to it is exactly what the walk needs while the incident lasts.
+        """
+        cutoff = (now or utcnow()) - timedelta(seconds=self._params.edge_ttl_s)
+        stale = [
+            key
+            for key, edge in self._edges.items()
+            if edge.last_observed_at is not None and edge.last_observed_at < cutoff
+        ]
+        for key in stale:
+            self._drop_edge(*key)
+        if stale:
+            self._version += 1
+            log.info("graph_edges_pruned", pruned=len(stale))
+        return len(stale)
 
     def decay(self, now: datetime | None = None) -> int:
         """Apply time-based decay and prune silent edges (standard 13.4).
@@ -306,11 +360,7 @@ class ServiceGraph:
             decay_factor = 0.995 ** max(0.0, idle_s / half_life)
             edge.weight *= decay_factor
         for key in to_remove:
-            caller, callee = key
-            del self._edges[key]
-            self._callers.get(callee, set()).discard(caller)
-            if not self._callers.get(callee):
-                del self._callers[callee]
+            self._drop_edge(*key)
             pruned += 1
         if pruned:
             self._version += 1

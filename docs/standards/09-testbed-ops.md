@@ -7,7 +7,12 @@
 make up
 ```
 
-`make up` is `kind obs boutique chaos watcher-kubeconfig` followed by `docker compose up -d`.
+`make up` is `credentials kind obs boutique chaos watcher-kubeconfig` followed by
+`docker compose up -d`. The Postgres passwords are random per machine: `credentials`
+writes them to `.env`, and `make up` applies them to the database, including a volume created
+earlier. Postgres and Redis are published on `127.0.0.1` only; the API also on the
+`kind` network's gateway, where the in-cluster Alertmanager and Prometheus reach it. The same step
+generates the webhook secret and your API login (`grep ^INFRAMIND_API_USERS= .env`).
 It brings up, in order:
 
 1. **`kind` cluster** — 1 control + 1 worker (`inframind`; context `kind-inframind`), via

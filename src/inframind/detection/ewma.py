@@ -15,7 +15,15 @@ from dataclasses import dataclass
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal
 
-from .base import CounterDeltas, FreezeMixin, FrozenServices, LastSeen, effective_std, metric_sample
+from .base import (
+    CounterDeltas,
+    FreezeMixin,
+    FrozenServices,
+    LastSeen,
+    Tracked,
+    effective_std,
+    metric_sample,
+)
 from .config import EwmaParams, profile_for
 
 
@@ -33,7 +41,7 @@ class EwmaDetector(FreezeMixin):
 
     def __init__(self, params: EwmaParams | None = None) -> None:
         self._params = params or EwmaParams()
-        self._series: dict[tuple[str, str], _Series] = {}
+        self._series: Tracked[tuple[str, str], _Series] = Tracked()
         self._frozen = FrozenServices()
         self._seen = LastSeen()
         self._counters = CounterDeltas()
@@ -46,7 +54,7 @@ class EwmaDetector(FreezeMixin):
         key, metric, value = sample
         state = self._series.get(key)
         if state is None:
-            self._series[key] = _Series(mean=value, var=0.0, n=1)
+            self._series.set(key, _Series(mean=value, var=0.0, n=1))
             return None
         anomaly = self._score(signal, metric, value, state)
         if not self._frozen.is_frozen(signal.service):

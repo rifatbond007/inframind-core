@@ -76,7 +76,8 @@ def _alert_to_signal(
     ends_at = str(alert.get("endsAt", _NO_END))
     observed = _parse_ts(ends_at, "endsAt") if resolved and ends_at != _NO_END else starts_at
     return Signal(
-        ts=observed,
+        # An alert dated in the future would push the correlation watermark ahead of real time.
+        ts=min(observed, ingested_at),
         source=Source.ALERTMANAGER,
         type=SignalType.ALERT,
         service=_service(labels),
@@ -153,7 +154,7 @@ async def alertmanager_webhook(request: Request) -> dict[str, int]:
             raise ValueError("body must be a JSON object")
         request_id = request.headers.get("x-request-id") or uuid.uuid4().hex
         signals = alerts_to_signals(body, request_id=request_id, ingested_at=utcnow())
-    except ValueError as e:
+    except (ValueError, OverflowError, RecursionError) as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     redis: Redis = request.app.state.redis
     accepted = 0

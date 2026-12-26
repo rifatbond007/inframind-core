@@ -13,9 +13,14 @@ Failure semantics:
 The sink is a no-op if `url` is empty, which is how the alerting layer conditionalises
 the webhook: callers wire the sink with the configured URL string from
 `alerting.config.load_alerting_params`, which defaults to `""`.
+
+`timeout_s` bounds the whole exchange and the answer's body is never read, so a receiver that
+trickles bytes cannot hold up the next incident.
 """
 
 from __future__ import annotations
+
+import asyncio
 
 import httpx
 
@@ -39,12 +44,16 @@ async def send(
     body["alert_id"] = alert_id
 
     try:
-        async with httpx.AsyncClient(timeout=timeout_s) as client:
-            response = await client.post(url, json=body)
-    except httpx.HTTPError:
+        async with (
+            asyncio.timeout(timeout_s),
+            httpx.AsyncClient(timeout=timeout_s) as client,
+            client.stream("POST", url, json=body) as response,
+        ):
+            status_code = response.status_code
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError):
         return alert_id, "failed"
 
-    if 200 <= response.status_code < 300:
+    if 200 <= status_code < 300:
         return alert_id, "delivered"
     return alert_id, "queued"
 

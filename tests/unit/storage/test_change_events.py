@@ -34,6 +34,7 @@ async def test_record_change_event_inserts_every_field(pool: FakePool) -> None:
         "deploy/paymentservice",
         "rev-2",
         "rev-1",
+        None,
     )
 
 

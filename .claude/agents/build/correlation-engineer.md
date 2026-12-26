@@ -16,18 +16,18 @@ You turn a stream of **anomalies** into deduplicated **incidents** with a state 
 
 ## Components
 
-Built in P4 (minimal, per service):
+All built (P4, P4b); the contract is `docs/standards/06c-correlation-contract.md`:
 
-- `tracker.py` — `IncidentTracker`: one open incident per service. The first anomaly opens it and freezes the service's baselines (D4); later anomalies renew the freeze lease and fold in; `cooldown_s` of signal-time quiet resolves it and unfreezes. Publishes on open, on a severity increase, and on resolve.
+- `tracker.py` — `IncidentTracker`: one incident per fault, across services. An anomaly joins an open incident when its service is already in it or it lands within `window_s`; otherwise it opens one. Every service of an active incident stays frozen (D4). Publishes on open, on a severity increase, when a service joins, on close, and otherwise once per `update_interval_s`.
+- `window.py` (which incident an anomaly joins), `fingerprint.py` (opening service + time bucket, fixed for life), `state_machine.py` (allowed transitions, also used by `storage`).
 - `worker.py` — `CorrelationWorker`: `stream:signals` in, `DetectionEngine` and tracker, `stream:incidents` out. Snapshots wait in an outbox so a failed publish is retried, never lost or duplicated. Run with `python -m inframind.correlation.worker`.
 
-Still yours (P4b): `window.py` (sliding-window grouping across services, default 5 minutes, reconciled with the detection cycle), `fingerprint.py` (stable hash of the services and window start), `state_machine.py` (full lifecycle). One burst on the frontend lifted CPU on six services and opened six incidents; grouping those is the first thing P4b must do.
-
-States are the surface-map vocabulary: `open`, `acknowledged`, `resolved`, `expired`. "Updating" is **not** a state: a republish of the same incident id bumps `revision` (it counts publishes). The wire model is `common/incident.py:Incident`; the tracker's interface (`on_anomaly`, `tick`) is what P4b keeps.
+States are the surface-map vocabulary: `open`, `acknowledged`, `resolved`, `expired`. "Updating" is **not** a state: a republish of the same incident id bumps `revision` (it counts publishes). The wire model is `common/incident.py:Incident`; the tracker's interface is `on_anomaly` and `tick`.
 
 ## Hard rules
 
 - Deduplication must be **stable**: the same underlying fault yields one incident, no matter how many detectors fire.
+- **Limits:** an incident lists at most 50 services, an anomaly older than `cooldown_s` opens nothing, `updated_at` never precedes `opened_at`, and signals more than 120 s in the future are dropped.
 - The 60s detection cycle must not bypass dedup. Reconcile by emitting the first anomaly immediately (for low MTTD) and updating the same incident fingerprint when more anomalies land.
 - Severity classification uses signal severity + count of contributing signals + dependency-graph distance to root candidate (if available).
 

@@ -11,6 +11,7 @@ Before changing `deploy/helm/inframind/`:
 
 1. Read [`docs/PROGRESS.md`](../../../docs/PROGRESS.md) — packaging is Phase P8.
 2. Run `helm lint` before commit; no real secrets in `values.yaml`.
-3. Log the session in `docs/PROGRESS.md` when done.
+3. Secrets, `REDIS_URL` and `POSTGRES_URL` go in `secretRef`, keyed by the variable the code reads; a Redis without a password is refused. Check with `make chart-lint`.
+4. Log the session in `docs/PROGRESS.md` when done.
 
 Owner: devops-packager agent (`Rifat`).

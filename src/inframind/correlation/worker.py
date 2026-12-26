@@ -36,6 +36,10 @@ from .tracker import IncidentTracker
 
 log = get_logger(__name__)
 
+#: How far ahead of this process's clock a signal may be dated. The watermark only moves
+#: forward, so one signal dated tomorrow would close every incident and keep closing new ones.
+MAX_FUTURE_S = 120.0
+
 
 class CorrelationWorker:
     """Consumes signals, detects anomalies, tracks incidents, publishes snapshots."""
@@ -83,6 +87,16 @@ class CorrelationWorker:
         Alertmanager signals are corroboration: they attach to an open incident for their
         service and never open one (D7 keeps raw alerts as the baseline InfraMind must beat).
         """
+        if (signal.ts - self._clock()).total_seconds() > MAX_FUTURE_S:
+            log.warning(
+                "signal_dropped_future_ts",
+                signal_id=signal.id,
+                source=signal.source,
+                service=signal.service,
+                ts=signal.ts.isoformat(),
+            )
+            await self._flush()
+            return
         if signal.source is Source.ALERTMANAGER:
             self._tracker.attach_signal(signal)
         for anomaly in self._engine.process(signal):

@@ -57,7 +57,7 @@ def test_explain_hits_cache_on_second_call(
 ) -> None:
     raw = json.dumps(
         {
-            "summary_text": "cached",
+            "summary_text": "cached: paymentservice",
             "claims": [{"text": "x", "evidence_id": "ev_alpha"}],
         }
     )

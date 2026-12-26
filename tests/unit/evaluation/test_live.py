@@ -861,15 +861,20 @@ def test_fetch_changes_from_api_reads_the_route(monkeypatch: pytest.MonkeyPatch)
 
     seen: dict[str, Any] = {}
 
-    def fake_get(url: str, *, params: dict[str, str], timeout: float) -> httpx.Response:
-        seen.update(url=url, params=params)
+    def fake_get(
+        url: str, *, params: dict[str, str], timeout: float, auth: tuple[str, str] | None
+    ) -> httpx.Response:
+        seen.update(url=url, params=params, auth=auth)
         body = {"items": [_rollout(T0).model_dump(mode="json")]}
         return httpx.Response(200, json=body, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx, "get", fake_get)
-    events = fetch_changes_from_api("http://api:8080/")(T0, T0 + timedelta(minutes=1))
+    events = fetch_changes_from_api("http://api:8080/", ("rifatbond007", "tok"))(
+        T0, T0 + timedelta(minutes=1)
+    )
     assert events == [_rollout(T0)]
     assert seen["url"] == "http://api:8080/change-events"
+    assert seen["auth"] == ("rifatbond007", "tok")
     assert seen["params"]["start"] == T0.isoformat()
 
 

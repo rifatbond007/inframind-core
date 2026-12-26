@@ -7,7 +7,4 @@
 # services:
 #   redis:
 #     ports:
-#       - "6380:6379"   # host:container
-#   postgres:
-#     environment:
-#       POSTGRES_PASSWORD: dev-only-password
+#       - "127.0.0.1:6380:6379"   # host address:host port:container port

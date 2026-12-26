@@ -29,6 +29,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from inframind.common.anomaly import Anomaly
+from inframind.common.logging import get_logger
 from inframind.metrics import observe_ranking
 
 from .change_correlation import ChangeEvent, change_correlation
@@ -44,6 +45,8 @@ from .evidence import (
 )
 from .graph import ServiceGraph
 from .traversal import walk_toward_callees
+
+log = get_logger(__name__)
 
 
 def anomaly_severity(anomalies: Sequence[Anomaly]) -> float:
@@ -156,6 +159,8 @@ def rank_candidates(
 
     scored.sort(key=lambda c: (-c.score, _tiebreak_key(c.service, params.tiebreak_seed)))
     observe_ranking(time.perf_counter() - _started)
+    if len(scored) > limit:
+        log.info("rca_candidates_cut", incident_id=incident_id, ranked=len(scored), kept=limit)
     return scored[:limit]
 
 
