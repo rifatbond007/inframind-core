@@ -25,6 +25,7 @@ from inframind.common import stream_keys
 from inframind.common.bus import publish
 from inframind.common.collector_state import CollectorState, MemoryState, State
 from inframind.common.exceptions import BusError
+from inframind.common.http import FETCH_ERRORS, get_json
 from inframind.common.lifecycle import poll_until_stopped
 from inframind.common.logging import get_logger
 from inframind.common.redact import redact
@@ -46,6 +47,10 @@ DEFAULT_QUERY = (
     '|~ "(?i)(error|warn|fatal|panic|exception|critical|severe|traceback)"'
 )
 MAX_MESSAGE_CHARS = 500
+#: Longest line looked at. Loki's own default limit is 256 KB; the rest of a longer one is noise.
+MAX_LINE_CHARS = 300_000
+#: Pages read in one poll before the rest is left for the next one.
+MAX_PAGES = 20
 _NS = 1_000_000_000
 
 _LEVELS = {
@@ -64,12 +69,16 @@ _MESSAGE_KEYS = ("message", "msg")
 _ERROR_KEYS = ("error", "err", "exception")
 _TRACE_KEYS = ("trace_id", "traceId", "traceID", "trace.id")
 _STATUS_KEYS = ("http.resp.status", "http_status", "status")
-_GRPC_CODE = re.compile(r"\bcode = (\w+)")
+_GRPC_CODE = re.compile(r"\bcode = (\w{1,32})\b")
 _TRACE_ID = re.compile(r"^[0-9a-f]{32}$")
-_TRACE_IN_TEXT = re.compile(r"(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
+# Only a labelled id: any other 32 hex characters may be an API key or a password hash.
+_TRACE_IN_TEXT = re.compile(
+    r"""trace(?:[._-]?id|parent)["']?\s{0,8}[=:]\s{0,8}["']?(?:00-)?([0-9a-f]{32})(?![0-9a-f])""",
+    re.IGNORECASE,
+)
 _TEXT_ERROR = re.compile(
     r"\b(?:ERROR|FATAL|PANIC|CRITICAL|SEVERE)\b|level=(?:error|fatal)|Traceback \(most recent"
-    r"|\b[\w.]*Exception\b|\b[A-Z]\w*Error\b"
+    r"|Exception\b|\b[A-Z]\w*Error\b"
 )
 _TEXT_WARNING = re.compile(r"\b(?:WARN|WARNING)\b|level=warn")
 _SEVERITY = {"warning": Severity.WARNING, "error": Severity.CRITICAL}
@@ -100,20 +109,22 @@ def _text_level(text: str) -> str | None:
 
 def classify_line(line: str) -> ParsedLine:
     """Classify one log line as `warning`, `error` or neither, extracting structured fields."""
-    stripped = line.strip()
+    stripped = line[:MAX_LINE_CHARS].strip()
     if stripped.startswith("{"):
         try:
             fields = json.loads(stripped)
-        except ValueError:
-            fields = None
-        if isinstance(fields, dict):
-            return _classify_json(fields)
-    trace = _TRACE_IN_TEXT.search(line)
+            if isinstance(fields, dict):
+                return _classify_json(fields)
+        except (ValueError, RecursionError):  # not JSON, or nested too deeply: plain text
+            pass
+    clean = redact(stripped)
+    trace = _TRACE_IN_TEXT.search(clean)
+    trace_id = trace.group(1) if trace else None
     return ParsedLine(
-        level=_text_level(line),
-        message=redact(stripped)[:MAX_MESSAGE_CHARS],
-        trace_id=trace.group(0) if trace else None,
-        grpc_code=_grpc_code(line),
+        level=_text_level(stripped),
+        message=clean[:MAX_MESSAGE_CHARS],
+        trace_id=trace_id if trace_id and _TRACE_ID.match(trace_id) else None,
+        grpc_code=_grpc_code(clean),
     )
 
 
@@ -198,6 +209,12 @@ class LokiCollector:
     Loki ingests with a shipping delay, so each poll re-reads `overlap_s` behind the newest
     entry seen and a seen-set suppresses the repeats. A line that arrives later than the overlap
     is missed; that is the price of not storing server-side state.
+
+    A full page means there is more: the poll goes on from the page's newest entry, and if it
+    runs out of pages the next poll starts there instead of re-reading the overlap. A page Loki
+    refuses (too many bytes for one answer) is asked for again with a smaller `limit`; an entry
+    it cannot serve even alone is skipped, provided the time just after it can be read, which is
+    what tells a bad entry from an outage.
     """
 
     def __init__(
@@ -226,6 +243,8 @@ class LokiCollector:
         self._state: State = state or MemoryState()
         self._cursor_loaded = False
         self._cursor_ns: int | None = None
+        self._backlog = False  # the last poll stopped at a full page
+        self._page_limit = limit
 
     async def poll_once(self) -> int:
         """Query Loki once. Returns the number of signals published."""
@@ -241,46 +260,99 @@ class LokiCollector:
         start_ns = (
             now_ns - self._initial_lookback_ns
             if self._cursor_ns is None
-            else self._cursor_ns - self._overlap_ns
+            else self._cursor_ns - (0 if self._backlog else self._overlap_ns)
         )
-        try:
-            streams = await self._fetch(start_ns, now_ns)
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
-            log.warning("loki_query_failed", error=str(e))
-            return 0
-        published, newest_ns, complete = await self._publish_streams(streams, now)
-        if complete and newest_ns is not None:
-            self._cursor_ns = max(newest_ns, self._cursor_ns or 0)
-            try:
-                await self._state.save_cursor(self._cursor_ns)
-            except BusError as e:
-                log.warning("loki_cursor_save_failed", error=str(e))
+        published = 0
+        for _ in range(MAX_PAGES):
+            page = await self._page(start_ns, now_ns)
+            if page is None:
+                return published
+            start_ns, streams, limit = page
+            count, total, newest_ns, complete = await self._publish_streams(streams, now)
+            published += count
+            if not complete:
+                return published
+            self._backlog = total >= limit
+            if newest_ns is not None:
+                await self._advance(newest_ns)
+            if not self._backlog:
+                return published
+            # Entries at `newest_ns` itself may be cut off, so read it again, unless the whole
+            # page was that one instant.
+            following = newest_ns if newest_ns is not None else start_ns
+            start_ns = following if following > start_ns else start_ns + 1
+            if start_ns >= now_ns:
+                return published
+        log.warning("loki_backlog", pages=MAX_PAGES, behind_s=(now_ns - start_ns) // _NS)
         return published
+
+    async def _advance(self, to_ns: int) -> None:
+        self._cursor_ns = max(to_ns, self._cursor_ns or 0)
+        try:
+            await self._state.save_cursor(self._cursor_ns)
+        except BusError as e:
+            log.warning("loki_cursor_save_failed", error=str(e))
+
+    async def _page(
+        self, start_ns: int, end_ns: int
+    ) -> tuple[int, list[dict[str, Any]], int] | None:
+        """One page from `start_ns` as (start actually read, streams, limit used), or None."""
+        while True:
+            limit = self._page_limit
+            try:
+                streams = await self._fetch(start_ns, end_ns, limit)
+            except FETCH_ERRORS as e:
+                log.warning("loki_query_failed", error=str(e), limit=limit)
+                if isinstance(e, httpx.ConnectError):
+                    return None  # nobody answered: a smaller page would not help
+                if limit > 1:
+                    self._page_limit = max(1, limit // 10)
+                    continue
+                return await self._skip_unreadable(start_ns, end_ns)
+            self._page_limit = min(self._limit, limit * 10)
+            return start_ns, streams, limit
+
+    async def _skip_unreadable(
+        self, start_ns: int, end_ns: int
+    ) -> tuple[int, list[dict[str, Any]], int] | None:
+        """Step over the second that holds an unreadable entry; None if Loki is simply down."""
+        after = start_ns + _NS
+        if after >= end_ns:
+            return None
+        try:
+            streams = await self._fetch(after, end_ns, 1)
+        except FETCH_ERRORS:
+            return None
+        log.warning("loki_entries_skipped", from_ns=start_ns, to_ns=after)
+        await self._advance(after)
+        self._page_limit = min(self._limit, 10)
+        return after, streams, 1
 
     async def run(self, stop: asyncio.Event) -> None:
         """Poll until `stop` is set. Never raises on backend or bus failures."""
         log.info("collector_started", backend="loki", interval_s=self._interval_s)
         await poll_until_stopped(self.poll_once, stop, self._interval_s)
 
-    async def _fetch(self, start_ns: int, end_ns: int) -> list[dict[str, Any]]:
+    async def _fetch(self, start_ns: int, end_ns: int, limit: int) -> list[dict[str, Any]]:
         params: dict[str, str | int] = {
             "query": self._query,
             "start": start_ns,
             "end": end_ns,
-            "limit": self._limit,
+            "limit": limit,
             "direction": "forward",
         }
-        resp = await self._client.get("/loki/api/v1/query_range", params=params)
-        resp.raise_for_status()
-        body = resp.json()
+        body = await get_json(self._client, "/loki/api/v1/query_range", params)
         if body["status"] != "success":
             raise ValueError(f"loki status={body['status']} error={body.get('error')}")
         return list(body["data"]["result"])
 
     async def _publish_streams(
         self, streams: list[dict[str, Any]], now: datetime
-    ) -> tuple[int, int | None, bool]:
-        """Publish new entries. Returns (published, newest ts seen, False if the bus failed)."""
+    ) -> tuple[int, int, int | None, bool]:
+        """Publish new entries.
+
+        Returns (published, entries read, newest ts seen, False if the bus failed).
+        """
         published = 0
         newest: int | None = None
         total = 0
@@ -293,7 +365,7 @@ class LokiCollector:
                 except (IndexError, TypeError, ValueError):
                     log.debug("loki_entry_malformed")
                     continue
-                digest = hashlib.blake2b(line.encode(), digest_size=8).hexdigest()
+                digest = hashlib.blake2b(line.encode(errors="replace"), digest_size=8).hexdigest()
                 key = f"{labels.get('pod', '')}:{ts_ns}:{digest}"
                 newest = ts_ns if newest is None else max(newest, ts_ns)
                 try:
@@ -308,10 +380,8 @@ class LokiCollector:
                     await self._state.mark_seen(key)
                 except BusError as e:
                     log.warning("loki_publish_failed", error=str(e))
-                    return published, newest, False
-        if total >= self._limit:
-            log.warning("loki_result_truncated", limit=self._limit)
-        return published, newest, True
+                    return published, total, newest, False
+        return published, total, newest, True
 
 
 async def amain() -> None:

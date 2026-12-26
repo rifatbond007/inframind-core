@@ -17,6 +17,12 @@ hook that, for every ranked incident revision:
    keep naming the revision-1 root cause after later revisions re-ranked it. Each audit
    row records the `revision`, `primary` and `reason` the summary was written for.
 
+The provider can neither block nor starve the chain. A call has an overall deadline; while one
+that overran is still hanging, no second one starts; calls per hour are capped; and an incident
+whose top service keeps changing gets the LLM for its first `MAX_LLM_REFRESHES` changes only.
+In each case the summary is the deterministic template. A summary that cannot be stored never
+costs the alert.
+
 Why a root module and not a package: the module DAG (standards 01 §1.3) lets no package
 import `rca`, `llm`, `alerting` and `storage` together, yet standard 06b.4 puts the RCA
 worker, the explainer and the alert router in one process with the caller persisting the
@@ -33,6 +39,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
+import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from datetime import timedelta
 from typing import Any
@@ -68,6 +76,9 @@ from . import __version__
 
 log = get_logger(__name__)
 
+#: LLM re-explanations of one incident because its top-ranked service changed.
+MAX_LLM_REFRESHES = 3
+
 _CLOSED_STATES = ("resolved", "expired")
 
 #: `llm.explain`'s signature, injectable so tests never reach a provider.
@@ -93,6 +104,9 @@ class IncidentPipeline:
         self._explain = explain_fn
         # incident id -> top-ranked service the stored summary describes (None: no ranking).
         self._summarised: dict[str, str | None] = {}
+        self._refreshes: dict[str, int] = {}
+        self._llm_calls: deque[float] = deque()  # monotonic start times in the last hour
+        self._hanging: asyncio.Task[Any] | None = None
 
     async def __call__(self, incident: Incident, analysis: IncidentAnalysis) -> None:
         """Handle one ranked incident revision. Storage errors propagate (bus redelivery)."""
@@ -105,6 +119,7 @@ class IncidentPipeline:
             if incident.id in self._summarised:
                 await self._summarise(incident, candidates, reason="resolved")
                 self._summarised.pop(incident.id, None)
+            self._refreshes.pop(incident.id, None)
             log.info("pipeline_incident_closed", incident_id=incident.id, state=incident.state)
             return
         if not self._router.should_dispatch(incident):
@@ -155,28 +170,35 @@ class IncidentPipeline:
             "primary": primary,
         }
         try:
-            summary, result = await asyncio.to_thread(
-                self._explain,
-                incident,
-                candidates,
-                scenario_id=self._scenario_id or incident.id,
-                params=self._llm_params,
-            )
+            if reason == "primary_changed":
+                self._refreshes[incident.id] = self._refreshes.get(incident.id, 0) + 1
+                if self._refreshes[incident.id] > MAX_LLM_REFRESHES:
+                    raise _LLMSkipped("the top-ranked service changed too often")
+            summary, result = await self._call_llm(incident, candidates)
             if result is None:
                 provenance.update(status="cache_hit", raw="")
             else:
                 provenance.update(status=result.status, raw=result.raw)
         except Exception as e:  # the LLM is presentation-only: never lose the alert over it
-            log.warning("pipeline_llm_failed", incident_id=incident.id, error=str(e))
+            log.warning("pipeline_llm_failed", incident_id=incident.id, error=str(e) or repr(e))
             summary = template_summary(candidates)
-            provenance.update(status="template_fallback", raw="", error=str(e)[:500])
+            provenance.update(status="template_fallback", raw="", error=(str(e) or repr(e))[:500])
 
-        await record_summary(
-            self._pool,
-            incident.id,
-            summary_text=summary.summary_text,
-            provenance=provenance,
-        )
+        try:
+            await record_summary(
+                self._pool,
+                incident.id,
+                summary_text=summary.summary_text,
+                provenance=provenance,
+            )
+        except StorageUnavailable as e:
+            if reason != "alert" and e.transient:
+                raise
+            # The alert matters more than its stored text. Forgetting which service the summary
+            # describes makes the next revision store one.
+            log.error("pipeline_summary_not_stored", incident_id=incident.id, error=str(e))
+            self._summarised[incident.id] = None
+            return summary.summary_text
         log.info(
             "pipeline_incident_summarised",
             incident_id=incident.id,
@@ -187,6 +209,52 @@ class IncidentPipeline:
             model=provenance["model"],
         )
         return summary.summary_text
+
+    async def _call_llm(
+        self, incident: Incident, candidates: Sequence[Candidate]
+    ) -> tuple[LLMSummary, Any]:
+        """Run the explainer in a thread, within the deadline and the hourly budget.
+
+        Raises:
+            _LLMSkipped: the budget is spent, or an earlier call is still hanging.
+            TimeoutError: the call overran `deadline_s`. A thread cannot be cancelled, so it is
+                left to finish and blocks further calls until then.
+        """
+        if self._hanging is not None:
+            if not self._hanging.done():
+                raise _LLMSkipped("an earlier LLM call is still running")
+            self._hanging = None
+        now = time.monotonic()
+        while self._llm_calls and now - self._llm_calls[0] >= 3600:
+            self._llm_calls.popleft()
+        if len(self._llm_calls) >= self._llm_params.max_calls_per_hour:
+            raise _LLMSkipped("the hourly LLM call budget is spent")
+        self._llm_calls.append(now)
+        task = asyncio.create_task(
+            asyncio.to_thread(
+                self._explain,
+                incident,
+                candidates,
+                scenario_id=self._scenario_id or incident.id,
+                params=self._llm_params,
+            )
+        )
+        done, _ = await asyncio.wait({task}, timeout=self._llm_params.deadline_s)
+        if not done:
+            self._hanging = task
+            task.add_done_callback(_discard_outcome)
+            raise TimeoutError(f"no LLM answer within {self._llm_params.deadline_s:g} s")
+        return task.result()
+
+
+class _LLMSkipped(Exception):
+    """The provider was not asked; the template summary is used."""
+
+
+def _discard_outcome(task: asyncio.Task[Any]) -> None:
+    """Retrieve a late call's exception so asyncio does not report it as never retrieved."""
+    if not task.cancelled():
+        task.exception()
 
 
 async def amain() -> None:

@@ -25,7 +25,7 @@ from __future__ import annotations
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal, SignalType, Source
 
-from .base import FreezeMixin, FrozenServices
+from .base import FreezeMixin, FrozenServices, Tracked
 from .config import PodReplacementParams
 
 
@@ -50,8 +50,8 @@ class PodReplacementDetector(FreezeMixin):
 
     def __init__(self, params: PodReplacementParams | None = None) -> None:
         self._params = params or PodReplacementParams()
-        self._first_seen: dict[str, float] = {}  # service -> ts it was first observed
-        self._pods: dict[str, dict[str, float]] = {}  # service -> pod -> last seen ts
+        self._first_seen: Tracked[str, float] = Tracked()  # service -> ts it was first observed
+        self._pods: Tracked[str, dict[str, float]] = Tracked()  # service -> pod -> last seen ts
         self._frozen = FrozenServices()
 
     def update(self, signal: Signal) -> Anomaly | None:
@@ -62,8 +62,8 @@ class PodReplacementDetector(FreezeMixin):
         p = self._params
         t = signal.ts.timestamp()
         service = signal.service
-        first = self._first_seen.setdefault(service, t)
-        pods = self._pods.setdefault(service, {})
+        first = self._first_seen.get_or_create(service, lambda: t)
+        pods = self._pods.get_or_create(service, dict)
         for name, last in list(pods.items()):
             if t - last > p.pod_ttl_s:
                 del pods[name]

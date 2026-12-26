@@ -49,6 +49,13 @@ class LLMParams:
     # transport-layer budget for a single provider call.
     request_timeout_s: float = 15.0
 
+    # The whole explanation, retries included. `request_timeout_s` only bounds each read, so an
+    # endpoint that trickles its answer would otherwise hold up every later incident and alert.
+    deadline_s: float = 60.0
+
+    # Provider calls per hour across all incidents; past it, summaries are the template.
+    max_calls_per_hour: int = 60
+
     # Top-N from `rca/rank.py` that go into the prompt (standard 07.2). Larger bundles
     # cost more tokens but give the LLM more evidence to ground its claims. Tie-break to
     # `rca.config.RCAParams.top_k` (5) by default.
@@ -120,6 +127,8 @@ def _validate(params: LLMParams) -> LLMParams:
         )
     if params.top_k <= 0:
         raise ValueError(f"top_k={params.top_k} must be a positive integer")
+    if params.deadline_s <= 0:
+        raise ValueError(f"deadline_s={params.deadline_s} must be a positive number of seconds")
     if params.request_timeout_s <= 0:
         raise ValueError(
             f"request_timeout_s={params.request_timeout_s} must be a positive number of seconds"

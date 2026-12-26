@@ -27,12 +27,13 @@ from .config import (
     load_storage_params,
     postgres_url,
 )
-from .db import StorageUnavailable, close_pool, create_pool, init_schema
+from .db import StorageRejected, StorageUnavailable, close_pool, create_pool, init_schema
 from .incidents import (
     PIPELINE_ACTOR,
     AlertRecord,
     IncidentDetail,
     IncidentListItem,
+    TransitionRefused,
     get_incident,
     list_incidents,
     record_alerts,
@@ -48,7 +49,9 @@ __all__ = [
     "IncidentDetail",
     "IncidentListItem",
     "StorageParams",
+    "StorageRejected",
     "StorageUnavailable",
+    "TransitionRefused",
     "build_params",
     "close_pool",
     "create_pool",

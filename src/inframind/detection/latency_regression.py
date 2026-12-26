@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal, SignalType, Source
 
-from .base import FreezeMixin, FrozenServices, LastSeen
+from .base import FreezeMixin, FrozenServices, LastSeen, Tracked
 from .config import LatencyParams
 
 _MIN_MEDIAN_MS = 0.001
@@ -37,7 +37,7 @@ class LatencyRegressionDetector(FreezeMixin):
 
     def __init__(self, params: LatencyParams | None = None) -> None:
         self._params = params or LatencyParams()
-        self._services: dict[str, _Service] = {}
+        self._services: Tracked[str, _Service] = Tracked()
         self._frozen = FrozenServices()
         self._seen = LastSeen()
 
@@ -53,8 +53,8 @@ class LatencyRegressionDetector(FreezeMixin):
             return None
         if not self._seen.is_new(signal.service, signal.ts) or spans < self._params.min_spans:
             return None
-        state = self._services.setdefault(
-            signal.service, _Service(history=deque(maxlen=self._params.window))
+        state = self._services.get_or_create(
+            signal.service, lambda: _Service(history=deque(maxlen=self._params.window))
         )
         anomaly = self._score(signal, float(p95), int(spans), state)
         if not self._frozen.is_frozen(signal.service):

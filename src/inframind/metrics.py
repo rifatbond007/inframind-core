@@ -20,7 +20,9 @@ both hard-code them:
 | `inframind_call_errors_total` | Counter | `caller`, `callee` | `detection.call_error.update` |
 
 The two edge metrics draw the service graph in Grafana: one series per observed `caller ->
-callee` edge (D2 direction), so their cardinality is bounded by the service count squared.
+callee` edge (D2 direction). Service names come from telemetry any sender can write, so the
+label values are capped: past `MAX_SERVICE_LABELS` services or `MAX_EDGE_LABELS` edges, new ones
+are counted under `other`.
 
 Instrumentation is deliberately thin: each increment is one `.labels(...).inc()` at the site
 that already knows the value. Nothing here queries Prometheus, nothing here stores state, and
@@ -57,6 +59,34 @@ DURATION_BUCKETS: tuple[float, ...] = (
 #: The port every worker process serves `/metrics` on (standard 11 section 11.12). The api process
 #: uses 8080 and is scraped by the ServiceMonitor instead.
 WORKER_METRICS_PORT = 9100
+
+#: Distinct `service` values and `caller -> callee` pairs that get their own time series.
+MAX_SERVICE_LABELS = 200
+MAX_EDGE_LABELS = 500
+OTHER_LABEL = "other"
+
+_service_labels: set[str] = set()
+_edge_labels: set[tuple[str, str]] = set()
+
+
+def _service_label(service: str) -> str:
+    """`service`, or `other` once `MAX_SERVICE_LABELS` different services were seen."""
+    if service not in _service_labels:
+        if len(_service_labels) >= MAX_SERVICE_LABELS:
+            return OTHER_LABEL
+        _service_labels.add(service)
+    return service
+
+
+def _edge_label(caller: str, callee: str) -> tuple[str, str]:
+    """The edge, or `(other, other)` once `MAX_EDGE_LABELS` different edges were seen."""
+    edge = (caller, callee)
+    if edge not in _edge_labels:
+        if len(_edge_labels) >= MAX_EDGE_LABELS:
+            return OTHER_LABEL, OTHER_LABEL
+        _edge_labels.add(edge)
+    return edge
+
 
 #: A private registry, not the global default. Two reasons: the api process has its own
 #: hand-rolled exposition and we do not want `generate_latest()` on the default registry dragging
@@ -170,7 +200,7 @@ def record_anomaly(detector: str) -> None:
 def record_incident_opened(service: str) -> None:
     """Count one incident opened for `service`. Never raises."""
     with contextlib.suppress(Exception):
-        INCIDENTS_OPENED.labels(service=service).inc()
+        INCIDENTS_OPENED.labels(service=_service_label(service)).inc()
 
 
 def record_alert(channel: str, severity: str) -> None:
@@ -194,13 +224,13 @@ def observe_llm_call(duration_s: float) -> None:
 def observe_graph_call(caller: str, callee: str, latency_s: float) -> None:
     """Record one observed `caller -> callee` call and its latency in seconds. Never raises."""
     with contextlib.suppress(Exception):
-        GRAPH_CALL_LATENCY.labels(caller=caller, callee=callee).observe(latency_s)
+        GRAPH_CALL_LATENCY.labels(*_edge_label(caller, callee)).observe(latency_s)
 
 
 def record_call_error(caller: str, callee: str) -> None:
     """Count one failing client call from `caller` to `callee`. Never raises."""
     with contextlib.suppress(Exception):
-        CALL_ERRORS.labels(caller=caller, callee=callee).inc()
+        CALL_ERRORS.labels(*_edge_label(caller, callee)).inc()
 
 
 def start_worker_metrics() -> Any:

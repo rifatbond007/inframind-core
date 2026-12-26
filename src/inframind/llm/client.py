@@ -89,6 +89,7 @@ class OpenAIClient:
             api_key=self._api_key,
             base_url=self._params.openai_base_url,
             timeout=self._params.request_timeout_s,
+            max_retries=1,
         )
         try:
             response = client.chat.completions.create(

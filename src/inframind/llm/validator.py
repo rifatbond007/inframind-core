@@ -9,6 +9,8 @@ Flow (standard 07.4):
 1. JSON-schema validate the response against `LLMSummary`.
 2. For each claim, check its `evidence_id` is in the bundle.
 3. If a claim cites a missing ID, reject and retry once with a hint naming the bad ID.
+   The same goes for a reply that breaks a content rule (`content_problem`): no claims although
+   there is evidence, a summary that does not name the top-ranked service, or links or markup.
 4. If the retry also fails, fall back to a deterministic template summary.
 5. Log every rejection at WARNING, with the provider and the rejected response.
 
@@ -20,6 +22,7 @@ of (response, bundle) apart from logging.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from typing import Literal
 
@@ -28,9 +31,16 @@ from pydantic import ValidationError
 from inframind.common.logging import get_logger
 from inframind.rca.evidence import Candidate
 
-from .types import LLMClaim, LLMSummary
+from .types import MAX_CLAIM_CHARS, MAX_SUMMARY_CHARS, LLMClaim, LLMSummary
 
 logger = get_logger(__name__)
+
+#: Longer replies are refused before they are parsed.
+MAX_RAW_CHARS = 100_000
+
+#: Links and markup: the summary is shown to people in chat tools and dashboards, and nothing in
+#: the evidence bundle is a link.
+_LINK_OR_MARKUP = re.compile(r"[a-z][a-z0-9+.-]{0,20}://|\bwww\.|\]\(|<[a-z/!]", re.IGNORECASE)
 
 _VALIDATION = Literal["accepted", "rejected", "template_fallback"]
 
@@ -79,6 +89,8 @@ def parse_response(raw: str) -> LLMSummary:
     Raises:
         ValueError: `raw` is not JSON, or not a valid `LLMSummary`.
     """
+    if len(raw) > MAX_RAW_CHARS:
+        raise ValueError(f"LLM response is longer than {MAX_RAW_CHARS} characters")
     text = raw.strip()
     if text.startswith("```"):
         # Strip a ```json ... ``` fence if the model added one despite the prompt.
@@ -88,7 +100,7 @@ def parse_response(raw: str) -> LLMSummary:
         text = text.strip("`").strip()
     try:
         payload = json.loads(text)
-    except json.JSONDecodeError as e:
+    except (ValueError, RecursionError) as e:
         raise ValueError(f"LLM response is not valid JSON: {e}") from e
     try:
         return LLMSummary.model_validate(payload)
@@ -103,6 +115,26 @@ def find_missing_ids(summary: LLMSummary, allowed: set[str]) -> list[str]:
         if claim.evidence_id not in allowed and claim.evidence_id not in missing:
             missing.append(claim.evidence_id)
     return missing
+
+
+def content_problem(summary: LLMSummary, candidates: Sequence[Candidate]) -> str | None:
+    """Why `summary` may not be shown even though its citations resolve, or None.
+
+    D1: people read `summary_text`, not the claims, so it must name the service the ranker put
+    first; one that names another service instead would be the LLM picking the root cause.
+    """
+    texts = [summary.summary_text, *(claim.text for claim in summary.claims)]
+    if any(_LINK_OR_MARKUP.search(text) for text in texts):
+        return "your previous response contained a link or markup. Use plain text only."
+    if not summary.claims and bundle_evidence_ids(candidates):
+        return "your previous response had no claims. Cite at least one evidence ID."
+    top = candidates[0].service
+    if not re.search(rf"(?<![a-z0-9-]){re.escape(top)}(?![a-z0-9-])", summary.summary_text.lower()):
+        return (
+            "your previous summary_text did not name the top-ranked candidate. "
+            f"Name it exactly as listed: {top}."
+        )
+    return None
 
 
 def build_retry_hint(missing_ids: Sequence[str], allowed: set[str]) -> str:
@@ -128,8 +160,11 @@ def template_summary(candidates: Sequence[Candidate]) -> LLMSummary:
         f"Deterministic fallback: the ranked top candidate is {top.service} "
         f"(score={top.score:.3f}, depth={top.depth}), supported by: {evidence}."
     )
-    claims = [LLMClaim(text=item.summary, evidence_id=item.id) for item in top.evidence[:3]]
-    return LLMSummary(summary_text=text, claims=claims)
+    claims = [
+        LLMClaim(text=item.summary[:MAX_CLAIM_CHARS], evidence_id=item.id)
+        for item in top.evidence[:3]
+    ]
+    return LLMSummary(summary_text=text[:MAX_SUMMARY_CHARS], claims=claims)
 
 
 def validate_response(
@@ -204,6 +239,19 @@ def validate_response(
             retry_hint=build_retry_hint(missing, allowed),
         )
 
+    problem = content_problem(summary, candidates)
+    if problem is not None:
+        logger.warning(
+            "llm response broke a content rule",
+            extra={"provider": provider, "problem": problem, "raw": raw[:500]},
+        )
+        return ValidationResult(
+            summary=template_summary(candidates),
+            raw=raw,
+            status="template_fallback" if is_retry else "rejected",
+            retry_hint=None if is_retry else problem,
+        )
+
     return ValidationResult(summary=summary, raw=raw, status="accepted")
 
 
@@ -237,6 +285,7 @@ __all__ = [
     "ValidationResult",
     "build_retry_hint",
     "bundle_evidence_ids",
+    "content_problem",
     "find_missing_ids",
     "parse_response",
     "summarise_with_validation",

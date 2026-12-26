@@ -187,6 +187,13 @@ and released in that same iteration. Because `max_age_s` is tested before `coold
 incident that has been quiet for longer than `cooldown_s` **and** older than `max_age_s`
 expires — it does not resolve.
 
+An anomaly already older than `cooldown_s` opens nothing: the same tick would resolve its incident.
+An incident lists at most 50 services, and a late anomaly never moves `updated_at` before
+`opened_at`. The worker drops signals more than 120 s ahead of the clock, and the detection engine
+ignores Jaeger and Loki events more than an hour behind the newest signal. Once Prometheus has
+reported any pod, a Jaeger signal counts only for a service that has pods
+(`INFRAMIND_DETECTION_KNOWN_WORKLOADS_ONLY=false` turns that off).
+
 ## 06c.8 Publishing cadence
 
 `on_anomaly` returns a snapshot (else `[]`) when **any** of these hold:

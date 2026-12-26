@@ -46,6 +46,8 @@ class ChangeEvent(BaseModel):
     revision: str | None = Field(default=None)
     #: The revision this change replaced, when the watcher saw it (standard 14.5).
     prev_revision: str | None = Field(default=None)
+    #: Where the object lives; None for events recorded before it was kept.
+    namespace: str | None = Field(default=None)
 
     @field_validator("service")
     @classmethod

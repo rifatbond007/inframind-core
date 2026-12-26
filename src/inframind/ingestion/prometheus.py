@@ -20,6 +20,7 @@ from redis.asyncio import Redis
 from inframind.common import stream_keys
 from inframind.common.bus import publish
 from inframind.common.exceptions import BusError
+from inframind.common.http import FETCH_ERRORS, get_json
 from inframind.common.lifecycle import poll_until_stopped
 from inframind.common.logging import get_logger
 from inframind.common.signal import Severity, Signal, SignalType, Source, service_from_pod
@@ -124,7 +125,7 @@ class PrometheusCollector:
         for query in self._queries:
             try:
                 rows = await self._fetch(query, now)
-            except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
+            except FETCH_ERRORS as e:
                 log.warning("prometheus_query_failed", metric=query.name, error=str(e))
                 continue
             for row in rows:
@@ -146,9 +147,7 @@ class PrometheusCollector:
             "end": end,
             "step": str(self._interval_s),
         }
-        resp = await self._client.get("/api/v1/query_range", params=params)
-        resp.raise_for_status()
-        body = resp.json()
+        body = await get_json(self._client, "/api/v1/query_range", params)
         if body["status"] != "success":
             raise ValueError(f"prometheus status={body['status']} error={body.get('error')}")
         return list(body["data"]["result"])

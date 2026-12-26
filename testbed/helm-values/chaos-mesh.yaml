@@ -1,6 +1,6 @@
 # testbed/helm-values/chaos-mesh.yaml
 #
-# Slim-default values for the Chaos Mesh Helm chart (2.7.2).
+# Slim-default values for the Chaos Mesh Helm chart (2.7.3).
 #
 # D2 FIX (socket path): the kind node's containerd socket is exposed
 # at /var/run/docker.sock via `extraMounts` in testbed/kind/cluster.yaml.
@@ -11,7 +11,7 @@
 # plumb through kind's container-in-container model.
 #
 # How the chart actually mounts the socket (verified by `helm template`
-# against chart 2.7.2):
+# against chart 2.7.3):
 #   - the daemon's --runtime-socket-path arg is set to
 #     `/host-run/<basename of socketPath>` (here: /host-run/docker.sock)
 #   - the daemon's hostPath volume is the *parent directory* of
@@ -19,7 +19,7 @@
 #   - so the file the daemon reads is /host-run/docker.sock in the Pod,
 #     which is the host's /var/run/docker.sock
 # `chaosDaemon.mountPath` is NOT a real chart key (verified: ignored
-# by 2.7.2's _helpers.tpl). Do not add it back.
+# by 2.7.3's _helpers.tpl). Do not add it back.
 #
 # Architecture:
 #   chaos-controller-manager  (Deployment, 1 replica) — validates CRs
@@ -32,7 +32,7 @@
 #   3. (long runs) raise the controller's `GOGC` env to 200
 #
 # References:
-#   - chart 2.7.2 values: https://github.com/chaos-mesh/chaos-mesh/blob/v2.7.2/helm/chaos-mesh/values.yaml
+#   - chart 2.7.3 values: https://github.com/chaos-mesh/chaos-mesh/blob/v2.7.3/helm/chaos-mesh/values.yaml
 #   - D2 (Chaos Mesh socket path): docs/decision-tree.md
 #   - testbed/kind/cluster.yaml (extraMounts plumbing)
 
@@ -45,11 +45,15 @@
 # host's fs.inotify.max_user_instances (default 128), not the watch
 # surface; `bootstrap.sh` warns when it is below 512. `targetNamespace`
 # only matters when clusterScoped is false; it is kept at `default`.
+# The control server for `chaosctl` takes unauthenticated commands for the privileged
+# chaos-daemon (CVE-2025-59358 to 59361, fixed in 2.7.3). Nothing here uses it.
+enableCtrlServer: false
+
 controllerManager:
   replicaCount: 1
   targetNamespace: default
   # enableFilterNamespace at the top of controllerManager (NOT under
-  # .selector — that location is silently ignored by chart 2.7.2).
+  # .selector — that location is silently ignored by chart 2.7.3).
   # When true, the controller only injects into namespaces carrying the
   # annotation `chaos-mesh.org/inject=enabled`. We leave it at the
   # chart default (false) for the slim default: the cluster is
@@ -106,24 +110,24 @@ chaosDaemon:
   # Local kind testbed only (D8: no production use).
   privileged: true
   # The chart's default image runs as PID 1 in the DaemonSet Pod; no
-  # extra args needed for the docker-runtime path. The chart 2.7.2
+  # extra args needed for the docker-runtime path. The chart 2.7.3
   # values schema expects an object {registry, repository, tag}, not
   # a string — that's the shape we use.
   #
-  # The tag MUST be `v2.7.2` (with the `v` prefix) — the chart's
-  # default is `v2.7.2` and chaos-mesh's published images all carry
-  # the `v` prefix in their tags. A tag of `2.7.2` resolves to an
+  # The tag MUST be `v2.7.3` (with the `v` prefix) — the chart's
+  # default is `v2.7.3` and chaos-mesh's published images all carry
+  # the `v` prefix in their tags. A tag of `2.7.3` resolves to an
   # image that doesn't exist in ghcr.io and produces
   # `ImagePullBackOff` on the chaos-daemon Pod.
   image:
     registry: ghcr.io
     repository: chaos-mesh/chaos-daemon
-    tag: v2.7.2
+    tag: v2.7.3
 
 # --- Dashboard (disabled for slim default) ---
 # The dashboard is a 1-pod React app; it adds ~150 MiB and isn't on the
 # smoke-test path. Re-enable in the `make testbed-full` profile.
-# The chart 2.7.2 key is `create`, not `enabled`: `enabled: false` was
+# The chart 2.7.3 key is `create`, not `enabled`: `enabled: false` was
 # silently ignored, so the dashboard ran anyway (and asked for a token).
 dashboard:
   create: false

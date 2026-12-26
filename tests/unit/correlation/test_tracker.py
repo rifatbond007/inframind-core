@@ -369,15 +369,15 @@ def test_attach_signal_adds_an_alert_id_to_an_open_incident_only() -> None:
     assert "alert-early" not in resolved.signals and "alert-other" not in resolved.signals
 
 
-def test_a_late_anomaly_never_lowers_opened_at_or_reopens_a_closed_incident() -> None:
+def test_a_late_anomaly_never_lowers_opened_at_or_opens_a_dead_incident() -> None:
     """Review Focus 5."""
     tracker, _, _ = make(cooldown_s=120.0)
     tracker.on_anomaly(anomaly(100))
     tracker.on_anomaly(anomaly(40))  # delivered late
     [resolved] = tracker.tick(s(100 + 120))
     assert resolved.opened_at == s(100)
-    [late] = tracker.on_anomaly(anomaly(50))  # for a service whose incident already closed
-    assert late.id != resolved.id and late.revision == 1
+    # Older than the cooldown: its incident would be resolved by the same tick.
+    assert tracker.on_anomaly(anomaly(50)) == []
 
 
 def test_correlation_disabled_gives_one_incident_per_anomaly() -> None:

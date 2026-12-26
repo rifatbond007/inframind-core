@@ -171,7 +171,7 @@ class RCAWorker:
         without going through the bus (P5b, P6).
         """
         closed = incident.closed_at or incident.updated_at
-        window = (incident.opened_at, closed)
+        window = (incident.opened_at, max(closed, incident.opened_at))
 
         symptoms = _symptom_services(incident)
         candidates = rank_candidates(
@@ -198,6 +198,7 @@ class RCAWorker:
         interval = self._params.snapshot_interval_s
         while not stop.is_set():
             if not await wait_or_stop(stop, interval):
+                self._graph.prune()
                 self._graph.persist()
 
     def persist_now(self) -> None:

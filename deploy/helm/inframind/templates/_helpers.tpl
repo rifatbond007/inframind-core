@@ -48,13 +48,18 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{/*
-The ServiceAccount name.
+The ServiceAccount name. The Roles let their subject read Secrets, so they are never bound to the
+namespace's `default` ServiceAccount: every pod that names none runs as that one.
 */}}
 {{- define "inframind.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create -}}
 {{- default (printf "%s-sa" (include "inframind.fullname" .)) .Values.serviceAccount.name -}}
 {{- else -}}
-{{- default "default" .Values.serviceAccount.name -}}
+{{- $name := default "default" .Values.serviceAccount.name -}}
+{{- if and .Values.rbac.create (eq $name "default") -}}
+{{- fail "serviceAccount.create=false with rbac.create=true needs serviceAccount.name (not `default`)" -}}
+{{- end -}}
+{{- $name -}}
 {{- end -}}
 {{- end -}}
 
@@ -67,6 +72,16 @@ own Secret resource; non-empty uses the operator-provided one.
 {{- .Values.existingSecret -}}
 {{- else -}}
 {{- printf "%s-secrets" (include "inframind.fullname" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Refuse a bus without a password: whoever reaches Redis can forge or suppress incidents.
+*/}}
+{{- define "inframind.checkRedisUrl" -}}
+{{- $url := .Values.secretRef.REDIS_URL | default "" -}}
+{{- if not (or .Values.allowUnauthenticatedRedis (regexMatch "^rediss?://[^/@]*:[^/@]+@" $url)) -}}
+{{- fail "secretRef.REDIS_URL must carry a password (redis://:<password>@<host>:6379/0); allowUnauthenticatedRedis=true overrides this" -}}
 {{- end -}}
 {{- end -}}
 

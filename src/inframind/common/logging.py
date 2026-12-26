@@ -56,7 +56,13 @@ class StructLogger:
 
 
 def configure_logging(level: str | None = None) -> None:
-    """Install the JSON handler on the root logger. Idempotent."""
+    """Install the JSON handler on the root logger. Idempotent.
+
+    httpx logs every request's full URL at INFO, and an alert webhook's URL is its credential,
+    so the HTTP libraries only log warnings.
+    """
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     root = logging.getLogger()
     if not any(isinstance(h.formatter, _JsonFormatter) for h in root.handlers):
         handler = logging.StreamHandler(sys.stderr)

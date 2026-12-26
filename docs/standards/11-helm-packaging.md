@@ -106,8 +106,6 @@ resourcesRca:                   # the RCA worker holds the in-memory ServiceGrap
     memory: 2Gi
 
 config:                         # rendered into the ConfigMap, consumed via envFrom
-  REDIS_URL: "redis://inframind-redis:6379/0"
-  POSTGRES_URL: "postgresql://inframind:inframind@inframind-postgres:5432/inframind"
   PROMETHEUS_URL: "http://kube-prometheus-stack-prometheus:9090"
   LOKI_URL: "http://loki:3100"
   JAEGER_URL: "http://jaeger-query:16686"
@@ -119,6 +117,11 @@ config:                         # rendered into the ConfigMap, consumed via envF
 secretRef:
   LLM_API_KEY: ""               # set via `helm install --set secretRef.LLM_API_KEY=...`
   INFRAMIND_ALERT_WEBHOOK_SECRET: ""
+  INFRAMIND_API_USERS: ""
+  REDIS_URL: ""                 # required, with a password
+  POSTGRES_URL: ""              # required
+
+allowUnauthenticatedRedis: false
 
 existingSecret: ""              # point the chart at a Secret you manage yourself
 
@@ -154,11 +157,18 @@ reads — `--set config.RCA_GRAPH_PATH=/app/data/service-graph.json` — or acce
 
 ## 11.4 The secret discipline
 
-- **No real secrets in `values.yaml`.** `LLM_API_KEY` and `POSTGRES_PASSWORD` are placeholders.
+- **No real secrets in `values.yaml`.** Everything under `secretRef` is a placeholder.
 - **Real values are passed at install time** via `--set secretRef.LLM_API_KEY=$OPENAI_API_KEY`,
   or via a sealed-secret / external-secrets operator.
 - **`secret.yaml` is a `helm template` placeholder.** The chart ships a `Secret` resource
-  with `stringData: { llm-api-key: "" }`; the operator populates it.
+  whose `stringData` values are empty; the operator populates it. The Deployments load it with
+  `envFrom`, so every key is named like the variable the code reads (`LLM_API_KEY`, ...).
+- **`REDIS_URL` must carry a password.** Whoever reaches the bus can forge or suppress incidents,
+  so rendering fails without one unless `allowUnauthenticatedRedis=true`.
+- **`make helm-install` pipes the secrets from `.env`** (`testbed/credentials.sh chart-values`).
+  It needs `INFRAMIND_CHART_REDIS_URL`: the chart ships no Redis.
+- **The Roles are never bound to the `default` ServiceAccount.** `serviceAccount.create=false`
+  needs a `serviceAccount.name`.
 - **No `sealed-secrets` CRDs in the chart.** A team that wants sealed secrets adds them on
   top of the chart, not inside it.
 

@@ -14,7 +14,15 @@ from collections import deque
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal
 
-from .base import CounterDeltas, FreezeMixin, FrozenServices, LastSeen, effective_std, metric_sample
+from .base import (
+    CounterDeltas,
+    FreezeMixin,
+    FrozenServices,
+    LastSeen,
+    Tracked,
+    effective_std,
+    metric_sample,
+)
 from .config import ZScoreParams, profile_for
 
 
@@ -25,7 +33,7 @@ class ZScoreDetector(FreezeMixin):
 
     def __init__(self, params: ZScoreParams | None = None) -> None:
         self._params = params or ZScoreParams()
-        self._windows: dict[tuple[str, str], deque[float]] = {}
+        self._windows: Tracked[tuple[str, str], deque[float]] = Tracked()
         self._frozen = FrozenServices()
         self._seen = LastSeen()
         self._counters = CounterDeltas()
@@ -36,7 +44,7 @@ class ZScoreDetector(FreezeMixin):
         if sample is None:
             return None
         key, metric, value = sample
-        window = self._windows.setdefault(key, deque(maxlen=self._params.window))
+        window = self._windows.get_or_create(key, lambda: deque(maxlen=self._params.window))
         anomaly = self._score(signal, metric, value, window)
         if not self._frozen.is_frozen(signal.service):
             window.append(value)

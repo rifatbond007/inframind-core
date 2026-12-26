@@ -73,13 +73,13 @@ The existing `stream:signals` carries `Signal` objects. A `GraphUpdate` is struc
 - The Jaeger collector emits one `GraphUpdate` per observed cross-service parent-child span pair (`trace_to_outputs`), published per trace inside one poll rather than batched at a separate flush. The poll interval is `JAEGER_INTERVAL_S` (default 30 s). A trace is marked seen only after all of its updates and signals publish, so a bus outage retries the trace instead of losing it.
 - The RCA worker consumes the stream, updates its in-memory graph, and acks. No synchronous disk write on every update.
 - **Edge weight is an exponentially weighted moving average** with α = 0.1 (`INFRAMIND_RCA_EWMA_ALPHA`), unbounded: there is no "last N samples" window. Each sample is `latency_ms * log1p(observations + 1)`, so a frequently-called edge dominates a rarely-called one.
-- **Edges age out — implemented but not scheduled.** `ServiceGraph.decay()` prunes by
-  `INFRAMIND_RCA_DECAY_HALF_LIFE_S` (default 300 s): per half-life of idleness each edge loses
-  0.5 % weight, and an edge not observed for `2 * half_life` is removed (a removed edge is
-  re-added only after `INFRAMIND_RCA_MIN_OBSERVATIONS` fresh samples land). **Nothing in `src/`
-  calls `decay()`** — the worker's only periodic task is `snapshot_loop` — so in a live run no
-  edge ages out. It is exercised by `tests/unit/rca/test_graph_apply.py` only. Scheduling it is
-  a behaviour change, not a doc fix.
+- **Edges age out after a day.** The worker's `snapshot_loop` calls `ServiceGraph.prune()`, which
+  drops an edge not observed for `INFRAMIND_RCA_EDGE_TTL_S` (86400 s). The graph also holds at most
+  `INFRAMIND_RCA_MAX_EDGES` (5000) edges, evicting the longest-unseen, and one walk visits at most
+  `INFRAMIND_RCA_MAX_WALK_SERVICES` (500) services, so invented service names can neither fill the
+  graph nor stall a ranking.
+- **`decay()` is still not called.** It removes an edge after ten idle minutes, which would drop
+  the edge to a callee that is down: the one RCA needs. Only `test_graph_apply.py` uses it.
 - **No edge is added on a single observation.** An edge must be observed at least `INFRAMIND_RCA_MIN_OBSERVATIONS` (default 3) times before it is added to the graph. Before that, the samples are counted toward the threshold but the ranker sees no edge (`is_walkable` is `False`).
 - **A redelivered update is folded once.** `TypedStreamConsumer` dedups a `GraphUpdate` on `caller|callee|observed_at`, so a trace the collector republishes after a crash does not double-count.
 

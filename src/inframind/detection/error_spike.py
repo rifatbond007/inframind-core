@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal, SignalType, Source
 
-from .base import FreezeMixin, FrozenServices
+from .base import FreezeMixin, FrozenServices, Tracked
 from .config import ErrorSpikeParams
 
 _MAX_SEEN_IDS = 20_000
@@ -49,7 +49,7 @@ class ErrorSpikeDetector(FreezeMixin):
 
     def __init__(self, params: ErrorSpikeParams | None = None) -> None:
         self._params = params or ErrorSpikeParams()
-        self._events: dict[str, _Events] = {}
+        self._events: Tracked[str, _Events] = Tracked()
         self._frozen = FrozenServices()
         self._seen_ids: dict[str, None] = {}
 
@@ -59,7 +59,7 @@ class ErrorSpikeDetector(FreezeMixin):
             return None
         p = self._params
         t = signal.ts.timestamp()
-        events = self._events.setdefault(signal.service, _Events())
+        events = self._events.get_or_create(signal.service, _Events)
         insort(events.all_ts, t)
         if not self._frozen.is_frozen(signal.service):
             insort(events.baseline_ts, t)

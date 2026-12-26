@@ -18,9 +18,13 @@ imports FastAPI** (standard 01 §1.3, enforced by `tests/unit/test_module_dag.py
 | `/change-events` | GET | K8s change events (D22). Query: `start`, `end` (tz-aware ISO-8601, required), `service`. Returns `{items}`. |
 | `/incidents/{id}` | PATCH / DELETE | **405.** There is no generic mutation endpoint; state transitions are explicit and instrumented. |
 
+`/incidents*` and `/change-events` need HTTP Basic credentials (`INFRAMIND_API_USERS`, one
+`<github_username>:<token>` per person): 401 without them, 503 when no users are configured.
+`curl -u <username>:<token> localhost:8080/incidents`.
+
 ## Boot order
 
-`create_app(redis, *, webhook_secret, postgres_pool=None)` is the factory the test suite
+`create_app(redis, *, webhook_secret, postgres_pool=None, api_users=None)` is the factory the test suite
 uses. `postgres_pool=None` is the right default for the P3 webhook tests that pre-date
 storage; the resulting app returns 503 from `/readyz` and every incident route, but the
 webhook tests stay green. Production calls `_serve()` in `app.main()` which opens the pool
@@ -32,7 +36,7 @@ by `inframind.main` in the `rca` process (D28); this process only reads them bac
 | File | What it holds |
 |---|---|
 | `app.py` | `create_app`, `/healthz`, `/readyz`, `/metrics`, and the `main()` entrypoint. |
-| `deps.py` | `get_pool`, `require_pool`, `get_actor` — typed FastAPI dependencies. |
+| `deps.py` | `get_pool`, `require_pool`, `require_user`, `get_actor` — typed FastAPI dependencies. |
 | `alertmanager.py` | The webhook surface and the pure `alerts_to_signals` mapper (P3, unchanged). |
 | `incidents.py` | The `/incidents/*` routes. |
 | `change_events.py` | `GET /change-events`. |
@@ -41,7 +45,7 @@ by `inframind.main` in the `rca` process (D28); this process only reads them bac
 
 `get_actor` rejects anything that doesn't look like a GitHub username: missing → 400,
 display name (spaces) → 400, AI tool name (`copilot`, `claude`, `gpt`, `cursor`,
-`codex`, `puku`) → 400, suffix `[bot]` → 400, longer than 39 chars → 400. The check is
+`codex`, `puku`) → 400, suffix `[bot]` → 400, longer than 39 chars → 400, not the authenticated user → 403. The check is
 deliberately narrow so a stray process can't smuggle a non-human author into the audit log.
 
 ## Tests

@@ -107,12 +107,14 @@ Only the things that every other stage genuinely needs:
 | `time.py` | The `utcnow()` helper. Every collector and detector uses it; never `datetime.utcnow()` directly. |
 | `ids.py` | The ULID generator. Every `Signal.id`, `Incident.id`, `Candidate.id`. |
 | `bus.py` | Redis Streams `publish`, `publish_graph_update`, `publish_incident`, the generic `TypedStreamConsumer` and the `SignalConsumer` that subclasses it for `Signal`. |
+| `http.py` | `get_json`: a GET with a byte budget and an overall deadline, for the collectors and the change watcher. |
 | `graph_update.py` | The `GraphUpdate` call-edge sample on `stream:graph-updates` (D21). |
 | `anomaly.py` | The `Anomaly` wire model (standard 05 section 5.6). |
 | `incident.py` | The `Incident` wire model on `stream:incidents` (surface-map "Incidents out"), `IncidentState`. |
 | `collector_state.py` | Cursor and seen-key state that survives a collector restart. |
 | `redact.py` | Secret/PII redaction applied before text reaches the bus or an LLM (D9). |
 | `validation.py` | Timestamp and attrs field checks shared by the wire models (`Signal`, `Anomaly`, `Incident`, `GraphUpdate`, RCA models). |
+| `api_users.py` | `load_api_users`: the API logins (`INFRAMIND_API_USERS`), read by the API and the evaluation recorder. |
 | `lifecycle.py` | Process plumbing every worker shares: `stop_on_signals`, `wait_or_stop`, `poll_until_stopped`, `redis_url`. |
 
 Every `common/*.py` module must appear in this table —

@@ -16,6 +16,9 @@ from .validation import as_aware_utc, json_safe_attrs, reject_epoch
 log = get_logger(__name__)
 
 UNKNOWN_SERVICE = "unknown"
+#: Longest service name kept. Kubernetes object names stop at 253 characters; anything longer is
+#: not a workload, and names come from telemetry any sender can write.
+MAX_SERVICE_CHARS = 253
 _TRACE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 # Kubernetes builds the pod-template hash and the 5-character pod suffix from this alphabet
 # (no vowels, no 0/1/3), which is what keeps `...-control-plane` from looking like a ReplicaSet.
@@ -54,8 +57,13 @@ class Severity(StrEnum):
 
 
 def normalise_service(name: str) -> str:
-    """Return the canonical lower-kebab-case service name, or `unknown` if nothing is left."""
-    cleaned = re.sub(r"[^a-z0-9-]", "-", name.strip().lower()).strip("-")
+    """Return the canonical lower-kebab-case service name, or `unknown` if nothing is left.
+
+    Names longer than `MAX_SERVICE_CHARS` are cut, so one sender cannot store megabytes in
+    every place a service name is copied to.
+    """
+    short = name.strip()[:MAX_SERVICE_CHARS].lower()[:MAX_SERVICE_CHARS]
+    cleaned = re.sub(r"[^a-z0-9-]", "-", short).strip("-")
     return cleaned or UNKNOWN_SERVICE
 
 
