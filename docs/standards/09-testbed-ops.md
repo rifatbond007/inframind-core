@@ -17,8 +17,8 @@ It brings up, in order:
 
 1. **`kind` cluster** — 1 control + 1 worker (`inframind`; context `kind-inframind`), via
    `testbed/kind/bootstrap.sh`. The slim default targets 7-8 GiB hosts (see
-   `testbed/README.md` section 7). The `make testbed-full` profile (commented out in the
-   Makefile; uncomment it on a 16+ GiB host) runs 2c2w.
+   `testbed/README.md` section 7). The full-memory profile for 16+ GiB hosts (2c2w)
+   has no make target; it is a change of the values files.
 2. **`make obs`** — `testbed/obs/install.sh` installs four charts into `monitoring`, in this
    order: the kube-prometheus-stack **CRD subchart**, kube-prometheus-stack (Prometheus +
    Alertmanager + Grafana), Loki, Jaeger (allInOne), then Grafana Alloy as the pod-log shipper.
@@ -38,9 +38,8 @@ The order matters: dependencies must be up before dependents. `make obs` needs t
 **InfraMind itself is not part of `make up`.** `make up-app` layers it on top of a running
 testbed — `image` → `image-load` → `helm-install` (`helm upgrade --install inframind
 deploy/helm/inframind --namespace inframind --create-namespace --set image.tag=$(APP_TAG)
---wait --timeout 5m`). `make app-status` shows the resulting Deployments and pods, and
-`make helm-uninstall` removes them. The Makefile comment is explicit that `make up` is
-unchanged by P8.
+--wait --timeout 5m`). `make status` shows all pods, and `make helm-uninstall` removes the
+chart. `make up` does not install it.
 
 **Optional:** `make k8lens` starts the K8Lens dashboard on `127.0.0.1:3000` with a view-only
 account (`testbed/k8lens/rbac.yaml`: no Secrets, no exec). It has no login, so never publish it on
@@ -76,8 +75,8 @@ investigating mid-state.
 
 A green smoke-test is the precondition for any evaluation run. If a component is not ready,
 fix the bring-up; do not start the eval. The per-phase live gates that follow are
-`make smoke-ingestion` (P3, standard 04 section 4.6), `make smoke-detection` (P4, standard 05
-section 5.9) and `make smoke-rca` (P5, unit tests only).
+`make smoke-ingestion` (P3, standard 04 section 4.6) and `make smoke-detection` (P4, standard 05
+section 5.9). P5 has unit tests only: `python3 -m pytest tests/unit/rca -q`.
 
 ## 9.3 Tear down
 
@@ -105,7 +104,7 @@ than a clean rebuild).
 | Six Stress/NetworkChaos scenarios stay `blocked` | D2-Chaos-runtime unblocked `container-kill` (verified live: `AllInjected=True`, restart count 1 → 2) but each Stress/NetworkChaos scenario still needs its own live probe. | See D26 and standard 10 section 10.3. NetworkChaos additionally needs the host kernel modules `sch_netem`, `ip_set_hash_ipport`, `ip_set_hash_net` (`sudo modprobe`). |
 | Prometheus OOMKilled | The default retention + scrape density is too high. | `testbed/helm-values/kube-prometheus-stack.yaml` already pins `retention: 6h` and `retentionSize: "10GB"`; the header comment lists the further slimming steps (4h / 6GB). |
 | Loki OOMKilled | Same. | `testbed/helm-values/loki.yaml` pins `retention_period: 168h` (7 d, a hard cap regardless of the compactor). Reduce ingestion rate; switch to a smaller schema. |
-| Jaeger OOMKilled on the slim profile | The allInOne in-memory store grows for as long as the cluster runs. | Restart the pod, or move to the 32 GB `make testbed-full` profile before a long run. |
+| Jaeger OOMKilled on the slim profile | The allInOne in-memory store grows for as long as the cluster runs. | Restart the pod, or move to the full-memory profile before a long run. |
 | Memory pressure on host | Online Boutique + Prometheus + Loki + Jaeger + Chaos Mesh is tight on 16 GB. | 32 GB is recommended for eval runs; the slim 1c1w profile (`testbed/README.md` section 7) targets 7-8 GiB. |
 | Port collision on 6379 / 5432 / 9090 / 3100 / 16686 / 9093 | A previous run, a sibling project, or a system service. | Free the port, or edit the docker-compose / Helm values to remap. The testbed's `extraPortMappings` in `testbed/kind/cluster.yaml` are 30090 (Prometheus), 30300 (Grafana), 30093 (Alertmanager), 30100 (Loki), 30686 (Jaeger query) and 30317 / 30318 (Jaeger OTLP gRPC / HTTP). |
 | `kubectl` against the wrong context | The default context may not be `kind-inframind`. | Always pass `--kubeconfig testbed/.kube/config --context kind-inframind` — the Makefile pins both on every invocation. Or `kubectl config use-context kind-inframind` for the session. |

@@ -42,7 +42,7 @@ deploymentMode: SingleBinary
 # --- Single-binary pod ---
 # `singleBinary.replicas` controls the single-binary pod's replica
 # count. Keep at 1 for the slim default; bump to 2 in the
-# `make testbed-full` profile.
+# full-memory profile.
 singleBinary:
   replicas: 1
   persistence:

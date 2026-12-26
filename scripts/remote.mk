@@ -1,11 +1,4 @@
-# Remote mode (D31): included instead of the normal Makefile body when `make remote-on` is
-# set and we are NOT already inside a codespace. Every goal on the command line, except the
-# codespace management targets in scripts/codespace.mk, is forwarded as ONE `make` call to
-# the codespace, with the command-line variables (EVAL_SET=..., SCENARIO=...).
-#   make up                              -> make up                (in the codespace)
-#   make eval-live EVAL_SET=test SCENARIO=x  -> detached recording  (in the codespace)
-#   make eval-live-soak                      -> detached soak recording (in the codespace)
-#   make down                            -> make down, then the codespace is stopped
+# Remote mode (D31): forward the goals and variables as one `make` call to the codespace.
 
 REMOTE_LOCAL_GOALS := remote-on remote-off remote-status codespace-%
 _REMOTE_GOALS      := $(or $(MAKECMDGOALS),help)

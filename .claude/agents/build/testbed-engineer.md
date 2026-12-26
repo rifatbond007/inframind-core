@@ -55,7 +55,7 @@ You build and maintain the runtime that every other agent's code runs against.
 - `Makefile` extended so `make up` brings up the full testbed (Redis + Postgres + kind + observability + Chaos Mesh + Online Boutique).
 - `testbed/README.md` — operational runbook, how to verify each component, how to tear down.
 
-> **Topology note:** the slim default is 1c1w (the proposal called for 1c2w; the slim profile targets 7-8 GiB hosts and is documented in `testbed/README.md` §7). The full profile is 2c2w and lands in a separate `make testbed-full` target. Don't flag 1c1w as a deviation — it's the documented slim profile.
+> **Topology note:** the slim default is 1c1w (the proposal called for 1c2w; the slim profile targets 7-8 GiB hosts and is documented in `testbed/README.md` §7). The full profile is 2c2w and is a change of the values files, not a make target. Don't flag 1c1w as a deviation — it's the documented slim profile.
 
 ## Output style
 

@@ -20,7 +20,7 @@ Nothing commits until **every applicable check passes**. Fix failures first; nev
 | Pre-commit hooks | `pre-commit run --all-files` | Always |
 | Lint | `make lint` | Always (ruff + mypy, same as CI) |
 | Unit tests | `make test` | Any code or test change |
-| Integration tests | `make test-all` or targeted integration | Touches Redis/Postgres paths |
+| Integration tests | `make test` with the backends up | Touches Redis/Postgres paths |
 | E2E | `make e2e` | Testbed up and change affects pipeline/e2e |
 | Progress log | `docs/PROGRESS.md` row staged | Any session that ships work |
 | Secrets scan | No `.env`, keys, kubeconfigs in `git status` | Always |

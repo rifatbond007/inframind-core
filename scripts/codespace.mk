@@ -1,6 +1,4 @@
-# Codespace management targets (D31). Included by the Makefile in both modes, so they always
-# run on the laptop. `make remote-on` makes every OTHER target run in the codespace instead
-# (scripts/remote.mk); `make remote-off` goes back to running everything locally.
+# Codespace management (D31): these targets always run on this machine.
 
 REMOTE_STATE_FILE := .inframind-remote.mk
 CODESPACE_SH      := bash scripts/codespace.sh

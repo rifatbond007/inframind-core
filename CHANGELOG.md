@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment when a mapping is given.
 
 ### Changed
+- The Makefile is about half as long. `make status` replaces the six `*-status` targets; removed:
+  `test-all` (same as `test`), `smoke-rca`, `boutique-delete`, `chart-package`, `paper` (a stub).
 - Behaviour-preserving refactor: shared validation (`common/validation.py`) and worker
   lifecycle (`common/lifecycle.py`) helpers, detector freeze plumbing, and candidate
   building shared by both rankers. Six unused symbols removed. Replay results are

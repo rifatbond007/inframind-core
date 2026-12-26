@@ -59,7 +59,7 @@ controllerManager:
   # chart default (false) for the slim default: the cluster is
   # single-tenant and the SUT lives in `default`, so the annotation
   # opt-in is unnecessary friction. Switch to `true` on a multi-tenant
-  # cluster or in the `make testbed-full` profile.
+  # cluster or in the full-memory profile.
   enableFilterNamespace: false
   resources:
     limits:
@@ -126,7 +126,7 @@ chaosDaemon:
 
 # --- Dashboard (disabled for slim default) ---
 # The dashboard is a 1-pod React app; it adds ~150 MiB and isn't on the
-# smoke-test path. Re-enable in the `make testbed-full` profile.
+# smoke-test path. Re-enable in the full-memory profile.
 # The chart 2.7.3 key is `create`, not `enabled`: `enabled: false` was
 # silently ignored, so the dashboard ran anyway (and asked for a token).
 dashboard:
