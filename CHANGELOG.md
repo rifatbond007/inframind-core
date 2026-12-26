@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- The compose Postgres no longer has a committed password or a port open to the network.
+  `make postgres-credentials` (run by `make up`) writes random passwords to `.env`, `make up`
+  applies them to the database (existing volumes included), the port is bound to
+  `127.0.0.1`, and Grafana logs in with a SELECT-only role over the `kind` docker network.
+
 ### Fixed
 - `GET /incidents?since=` now takes a timezone-aware ISO 8601 timestamp; a naive one gives
   422. It was sent to Postgres as a string, so every filtered call failed with 503.

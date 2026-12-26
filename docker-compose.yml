@@ -12,13 +12,15 @@
 # `extra_hosts: ["host.docker.internal:host-gateway"]`, wired per service below.
 #
 # Usage:
+#   make postgres-credentials     # once: random database passwords in .env
 #   docker compose up -d          # all six InfraMind processes + both backends
 #   make up-app                   # the Helm path instead
 #   make logs                     # tail
 
 x-common-env: &common-env
   REDIS_URL: redis://redis:6379/0
-  POSTGRES_URL: postgresql://inframind:inframind@postgres:5432/inframind
+  # No default password: `make postgres-credentials` writes a random one to the gitignored .env.
+  POSTGRES_URL: "postgresql://${POSTGRES_USER:-inframind}:${POSTGRES_PASSWORD:?run 'make postgres-credentials' first}@postgres:5432/${POSTGRES_DB:-inframind}"
   # The testbed's NodePorts, reached from inside a container.
   PROMETHEUS_URL: http://host.docker.internal:30090
   LOKI_URL: http://host.docker.internal:30100
@@ -56,11 +58,16 @@ services:
     container_name: inframind-postgres
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      # Loopback only: for host tools and the integration tests, never the network.
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-inframind}
       POSTGRES_USER: ${POSTGRES_USER:-inframind}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-inframind}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?run 'make postgres-credentials' first}"
+    # `kind`: Grafana runs in the cluster and reads this database as inframind-postgres:5432.
+    networks:
+      - default
+      - kind
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -204,7 +211,8 @@ volumes:
   graph-data:
 
 networks:
-  # kind's docker network (created by `make kind`), joined by the rca container only, so
-  # its change watcher can reach the API server. `make up` creates it before compose runs.
+  # kind's docker network (created by `make kind`), joined by rca, so its change
+  # watcher can reach the API server, and by postgres, so the in-cluster Grafana can read it.
+  # `make up` creates it before compose runs.
   kind:
     external: true

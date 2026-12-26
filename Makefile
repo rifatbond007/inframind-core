@@ -105,9 +105,15 @@ test-all: ## run all tests including integration
 # the cluster side. The recipe just runs Compose (no k8s dependency)
 # after the deps land.
 .PHONY: up
-up: kind obs boutique chaos watcher-kubeconfig ## bring up Compose + the full testbed chain
+up: postgres-credentials kind obs boutique chaos watcher-kubeconfig ## bring up Compose + the full testbed chain
+	$(COMPOSE) up -d --wait postgres
+	@bash testbed/postgres-credentials.sh sync
 	$(COMPOSE) up -d
 	@echo "Stack + testbed up. Try: make smoke-testbed"
+
+.PHONY: postgres-credentials
+postgres-credentials: ## write random Postgres passwords to .env (keeps the ones you set)
+	@bash testbed/postgres-credentials.sh init
 
 .PHONY: watcher-kubeconfig
 watcher-kubeconfig: ## read-only kubeconfig for the compose rca change watcher (D22)
@@ -115,7 +121,7 @@ watcher-kubeconfig: ## read-only kubeconfig for the compose rca change watcher (
 	 TESTBED_KUBECONFIG=$(TESTBED_KUBECONFIG) testbed/kind/watcher-kubeconfig.sh
 
 .PHONY: down
-down: ## stop Compose + delete the kind cluster (full reset, incl. volumes)
+down: postgres-credentials ## stop Compose + delete the kind cluster (full reset, incl. volumes)
 	$(COMPOSE) down -v
 	@# No `#` comments inside the backslash-continued block below: make joins
 	@# the lines into one, so the first `#` would comment out the rest and the
@@ -204,7 +210,7 @@ kind-delete: ## delete the inframind cluster (unconditional; make down guards it
 	@kind delete cluster --name $(TESTBED_CLUSTER_NAME) --kubeconfig $(TESTBED_KUBECONFIG)
 
 .PHONY: obs
-obs: kind helm-check ## install observability stack (kube-prometheus-stack + Loki + Jaeger + Alloy) into the kind cluster
+obs: postgres-credentials kind helm-check ## install observability stack (kube-prometheus-stack + Loki + Jaeger + Alloy) into the kind cluster
 	@KPS_CHART_VERSION=$(KPS_CHART_VERSION) \
 	 LOKI_CHART_VERSION=$(LOKI_CHART_VERSION) \
 	 JAEGER_CHART_VERSION=$(JAEGER_CHART_VERSION) \

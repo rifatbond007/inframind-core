@@ -90,6 +90,38 @@ def test_env_example_documents_the_storage_and_alerting_keys() -> None:
     assert env["INFRAMIND_EVAL_SCENARIO_ID"] == ""
 
 
+def test_postgres_has_no_committed_password_and_is_loopback_only() -> None:
+    """The incident store must not be reachable from the network with a known password."""
+    import yaml
+
+    env = _env_example()
+    assert env["POSTGRES_PASSWORD"] == ""
+    assert env["INFRAMIND_GRAFANA_DB_PASSWORD"] == ""
+
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
+    postgres = services["postgres"]
+    assert postgres["ports"] == ["127.0.0.1:5432:5432"]
+    assert postgres["environment"]["POSTGRES_PASSWORD"].startswith("${POSTGRES_PASSWORD:?")
+    urls = [
+        s["environment"]["POSTGRES_URL"]
+        for s in services.values()
+        if "POSTGRES_URL" in s.get("environment", {})
+    ]
+    assert urls
+    assert all("${POSTGRES_PASSWORD:?" in url for url in urls)
+
+    values = yaml.safe_load(
+        (ROOT / "testbed" / "helm-values" / "kube-prometheus-stack.yaml").read_text()
+    )
+    source = next(
+        d
+        for d in values["grafana"]["additionalDataSources"]
+        if d.get("uid") == "inframind-postgres"
+    )
+    assert source["user"] == "inframind_grafana"
+    assert source["secureJsonData"]["password"] == "GRAFANA_DB_PASSWORD"
+
+
 def test_env_example_documents_the_p7_evaluation_keys() -> None:
     """Every `INFRAMIND_EVAL_*` key `EvalParams` reads is present in the template.
 

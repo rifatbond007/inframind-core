@@ -191,7 +191,9 @@ has a default; none is checked at boot. The unprefixed keys:
 | Key | Required | Default | Purpose |
 |---|---|---|---|
 | `REDIS_URL` | no | `redis://localhost:6379/0` | Streams + dedup keys |
-| `POSTGRES_URL` | no | `postgresql://inframind:inframind@localhost:5432/inframind` | Incident store |
+| `POSTGRES_URL` | no | `postgresql://inframind:inframind@localhost:5432/inframind` | Incident store. Compose builds its own DSN from `POSTGRES_PASSWORD` |
+| `POSTGRES_PASSWORD` | for compose | — | Owner password, generated into `.env` by `make postgres-credentials` |
+| `INFRAMIND_GRAFANA_DB_PASSWORD` | for `make obs` | — | Password of the SELECT-only role `inframind_grafana`, generated the same way |
 | `LLM_PROVIDER` | no | `OPENAI` | `OPENAI` or `OLLAMA` (overrides `INFRAMIND_LLM_PROVIDER`) |
 | `LLM_API_KEY` | for the hosted LLM | — | `OPENAI_API_KEY` is accepted when empty. Redacted before any log line |
 | `LLM_BASE_URL` | no | `https://api.openai.com/v1` | OpenAI-compatible endpoint (Groq on the testbed) |

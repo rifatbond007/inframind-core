@@ -205,7 +205,7 @@ audit row that says *why*.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `POSTGRES_URL` | `postgresql://inframind:inframind@localhost:5432/inframind` | The DSN. Owned by `docker-compose.yml`. |
+| `POSTGRES_URL` | `postgresql://inframind:inframind@localhost:5432/inframind` | The DSN. `docker-compose.yml` builds its own from the generated `POSTGRES_PASSWORD` in `.env`. |
 | `INFRAMIND_STORAGE_POOL_MIN_SIZE` | 2 | asyncpg min connections. |
 | `INFRAMIND_STORAGE_POOL_MAX_SIZE` | 10 | asyncpg max connections. |
 | `INFRAMIND_STORAGE_COMMAND_TIMEOUT_S` | 10.0 | Per-statement timeout. |

@@ -188,16 +188,16 @@ grafana:
       url: http://jaeger-query:16686
       access: proxy
     # InfraMind's own output (incidents, RCA candidates, evidence, alerts,
-    # change events) lives in the compose Postgres (D20), published on the
-    # host's :5432 and reached from kind via KIND_HOST_GATEWAY, the same
-    # route Prometheus uses to scrape the compose processes. The credentials
-    # are the compose dev-only defaults, never a real secret (standard 09).
+    # change events) lives in the compose Postgres (D20). That container joins the
+    # `kind` docker network, so Grafana reaches it by container name and the
+    # database is published on the host's loopback only. The login is a
+    # SELECT-only role; install.sh fills in GRAFANA_DB_PASSWORD from .env.
     # The "InfraMind / Incidents" dashboard reads it by this uid.
     - name: InfraMind Postgres
       uid: inframind-postgres
       type: postgres
-      url: KIND_HOST_GATEWAY:5432
-      user: inframind
+      url: inframind-postgres:5432
+      user: inframind_grafana
       access: proxy
       jsonData:
         database: inframind
@@ -205,7 +205,7 @@ grafana:
         postgresVersion: 1600
         timescaledb: false
       secureJsonData:
-        password: inframind
+        password: GRAFANA_DB_PASSWORD
 
 # --- node-exporter, kube-state-metrics, etc. (chart defaults are fine) ---
 nodeExporter:

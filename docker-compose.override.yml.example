@@ -8,6 +8,3 @@
 #   redis:
 #     ports:
 #       - "6380:6379"   # host:container
-#   postgres:
-#     environment:
-#       POSTGRES_PASSWORD: dev-only-password
