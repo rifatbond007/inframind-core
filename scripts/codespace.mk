@@ -6,7 +6,7 @@ REMOTE_STATE_FILE := .inframind-remote.mk
 CODESPACE_SH      := bash scripts/codespace.sh
 
 .PHONY: remote-on remote-off remote-status codespace-create codespace-status codespace-stop \
-	codespace-delete codespace-ssh codespace-ports codespace-logs codespace-fetch
+	codespace-delete codespace-ssh codespace-ports codespace-k8lens codespace-logs codespace-fetch
 
 remote-on: ## run every make target in the GitHub codespace from now on (D31)
 	@echo 'INFRAMIND_REMOTE := codespace' > $(REMOTE_STATE_FILE)
@@ -38,6 +38,9 @@ codespace-ssh: ## open a shell in the codespace
 
 codespace-ports: ## forward Grafana/Prometheus/Alertmanager/Jaeger/Loki/API to localhost (Ctrl+C stops)
 	@$(CODESPACE_SH) ports
+
+codespace-k8lens: ## start K8Lens in the codespace and open it on localhost:3000 (Ctrl+C stops)
+	@$(CODESPACE_SH) k8lens
 
 codespace-logs: ## follow the latest remote eval-live recording log
 	@$(CODESPACE_SH) logs

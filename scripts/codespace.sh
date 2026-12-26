@@ -2,7 +2,7 @@
 # Drive the InfraMind testbed codespace from the laptop (D31). Called by scripts/remote.mk.
 #
 #   codespace.sh run <make goals and VAR=value ...>   run `make ...` in the codespace
-#   codespace.sh create | status | stop | delete | ssh | ports | logs | fetch
+#   codespace.sh create | status | stop | delete | ssh | ports | k8lens | logs | fetch
 #
 # The codespace runs the PUSHED state of the current branch: before each run it fast-forwards
 # its checkout to origin/<branch>. Uncommitted or unpushed laptop changes are not there, and
@@ -162,6 +162,14 @@ cmd_ports() {
   gh codespace ports forward "${pairs[@]}" --codespace "$cs"
 }
 
+cmd_k8lens() {
+  local cs
+  cmd_run k8lens
+  cs="$(find_cs)"
+  log_info "forwarding K8Lens to http://localhost:3000 (Ctrl+C to stop)"
+  gh codespace ports forward 3000:3000 --codespace "$cs"
+}
+
 cmd_logs() {
   local cs
   cs="$(ensure_cs)"
@@ -188,9 +196,10 @@ main() {
     delete) need_gh; cs="$(find_cs)"; [ -n "$cs" ] && gh codespace delete --codespace "$cs" || echo "no codespace" ;;
     ssh) need_gh; gh codespace ssh --codespace "$(ensure_cs)" ;;
     ports) need_gh; cmd_ports ;;
+    k8lens) need_gh; cmd_k8lens ;;
     logs) need_gh; cmd_logs ;;
     fetch) need_gh; cmd_fetch ;;
-    *) echo "usage: $0 run <goals...> | create | status | stop | delete | ssh | ports | logs | fetch" >&2; exit 2 ;;
+    *) echo "usage: $0 run <goals...> | create | status | stop | delete | ssh | ports | k8lens | logs | fetch" >&2; exit 2 ;;
   esac
 }
 

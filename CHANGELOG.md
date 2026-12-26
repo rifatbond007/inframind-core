@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `make k8lens` (and `make codespace-k8lens` from the laptop): an optional, view-only K8Lens
+  dashboard for the kind cluster on http://localhost:3000.
+
 ### Security
 - All remaining findings of the 2026-12-23 scan addressed; `tests/unit/test_security_regressions.py`
   has a proof per finding. In short: every size, time and count that telemetry, Kubernetes

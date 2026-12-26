@@ -114,6 +114,19 @@ def test_f22_no_testbed_port_is_open_to_the_network() -> None:
             assert port.startswith(("127.0.0.1:", "${INFRAMIND_KIND_GATEWAY:-127.0.0.1}:")), name
 
 
+def test_the_k8lens_dashboard_is_loopback_only_and_cannot_read_secrets() -> None:
+    """K8Lens has no login: whoever opens the page has the access of its account."""
+    script = (ROOT / "testbed/k8lens/run.sh").read_text()
+    assert '-p "127.0.0.1:${PORT}:3000"' in script
+    assert "TELEMETRY_DISABLED=true" in script
+    assert "k8lens-app@sha256:" in script
+    docs = yaml.safe_load_all((ROOT / "testbed/k8lens/rbac.yaml").read_text())
+    rules = next(d for d in docs if d["kind"] == "ClusterRole")["rules"]
+    assert {verb for rule in rules for verb in rule["verbs"]} == {"get", "list", "watch"}
+    core = next(rule["resources"] for rule in rules if "" in rule["apiGroups"])
+    assert not {"*", "secrets", "nodes/proxy", "pods/exec"} & set(core)
+
+
 def test_f38_f55_the_chart_refuses_open_redis_and_the_default_service_account() -> None:
     """`deploy/helm/inframind/tests/helm-lint.sh` renders these refusals in CI."""
     values = _yaml("deploy/helm/inframind/values.yaml")

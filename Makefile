@@ -66,7 +66,7 @@ CHAOS_TESTING_NS     ?= chaos-testing
 .PHONY: help
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "Targets:\n"} \
-		/^[a-zA-Z_-]+:.*?##/ { printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+		/^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 # --- install ---
 .PHONY: install
@@ -121,8 +121,17 @@ watcher-kubeconfig: ## read-only kubeconfig for the compose rca change watcher (
 	@TESTBED_CLUSTER_NAME=$(TESTBED_CLUSTER_NAME) TESTBED_CONTEXT=$(TESTBED_CONTEXT) \
 	 TESTBED_KUBECONFIG=$(TESTBED_KUBECONFIG) testbed/kind/watcher-kubeconfig.sh
 
+.PHONY: k8lens
+k8lens: ## start the optional K8Lens dashboard (view only) on http://localhost:3000
+	@TESTBED_CLUSTER_NAME=$(TESTBED_CLUSTER_NAME) TESTBED_CONTEXT=$(TESTBED_CONTEXT) \
+	 TESTBED_KUBECONFIG=$(TESTBED_KUBECONFIG) testbed/k8lens/run.sh
+
+.PHONY: k8lens-delete
+k8lens-delete: ## stop and remove the K8Lens dashboard
+	@docker rm -f k8lens >/dev/null 2>&1 || true
+
 .PHONY: down
-down: credentials ## stop Compose + delete the kind cluster (full reset, incl. volumes)
+down: k8lens-delete credentials ## stop Compose + delete the kind cluster (full reset, incl. volumes)
 	$(COMPOSE) down -v
 	@# No `#` comments inside the backslash-continued block below: make joins
 	@# the lines into one, so the first `#` would comment out the rest and the
@@ -207,7 +216,7 @@ kind: kind-check ## create the kind-inframind cluster (idempotent; 1c1w slim def
 kind-status: ## show cluster nodes (--context kind-inframind, never the default context)
 	@kubectl --kubeconfig $(TESTBED_KUBECONFIG) --context $(TESTBED_CONTEXT) get nodes -o wide
 
-kind-delete: ## delete the inframind cluster (unconditional; make down guards its own copy)
+kind-delete: k8lens-delete ## delete the inframind cluster (unconditional; make down guards its own copy)
 	@kind delete cluster --name $(TESTBED_CLUSTER_NAME) --kubeconfig $(TESTBED_KUBECONFIG)
 
 .PHONY: obs

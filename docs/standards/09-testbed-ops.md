@@ -42,6 +42,10 @@ deploy/helm/inframind --namespace inframind --create-namespace --set image.tag=$
 `make helm-uninstall` removes them. The Makefile comment is explicit that `make up` is
 unchanged by P8.
 
+**Optional:** `make k8lens` starts the K8Lens dashboard on `127.0.0.1:3000` with a view-only
+account (`testbed/k8lens/rbac.yaml`: no Secrets, no exec). It has no login, so never publish it on
+another address or give it the admin kubeconfig. See `testbed/README.md`.
+
 ### Remote host (D31)
 
 The same bring-up can run in a GitHub Codespace: `make remote-on` writes
