@@ -216,7 +216,7 @@ let a `git commit` land on `main` even by accident. The team's flow is:
   two merge commits already, and the repository allows merge, squash and rebase commits alike.
   Treat "no merge commits on `main`" as a review rule.
 - **At least one approval** from a CODEOWNER on the touched area. `.github/CODEOWNERS` names
-  `@rifatbond007`, `@moneem-07` and `@promerayhan`; it auto-requests them per directory.
+  `@rifatbond007`, `@Moneemabdullah` and `@rayho30`; it auto-requests them per directory.
 - **`main` is the default branch but is not protected.** The GitHub API reports no branch
   protection on `main`, so force-push, direct push and deletion are not blocked by the platform.
   The only thing standing between a commit and `main` is the local

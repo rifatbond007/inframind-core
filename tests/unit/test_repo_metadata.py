@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-GITHUB_USERS = {"@rifatbond007", "@moneem-07", "@promerayhan"}
+GITHUB_USERS = {"@rifatbond007", "@Moneemabdullah", "@rayho30"}
 
 
 def test_codeowners_handles_are_github_usernames() -> None:
