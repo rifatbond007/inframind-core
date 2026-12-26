@@ -309,7 +309,7 @@ observe-fault: ## watch the ingestion paths during one chaos fault: make observe
 	exit $$rc
 
 .PHONY: smoke-detection
-smoke-detection: ## verify the P4 gate live: a burst becomes one incident, baselines freeze, it resolves (~7 min, needs `make up`)
+smoke-detection: ## verify the P4 gate live: a burst becomes one incident, baselines freeze, it resolves (~8 min, needs `make up`)
 	$(PY) testbed/smoke_detection.py
 
 .PHONY: smoke-rca

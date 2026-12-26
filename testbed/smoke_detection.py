@@ -9,8 +9,9 @@ baselines frozen while the fault kept firing, resolved after the burst ends.
 The worker runs in-process on a throwaway consumer group at the tail of `stream:signals` and
 writes to its own incidents stream, so the real streams and groups are left alone.
 
-Needs the testbed up (`make up`). Takes about 7 minutes; the detectors need real warm-up time
-(the cAdvisor scrape interval is 30 s). Exit code 0 only if every check passes.
+Needs the testbed up (`make up`). Takes about 8 minutes; the detectors need real warm-up time, and
+the burst must span several cAdvisor refreshes (every 30 s): one reading opens the incident and
+two more prove the freeze. Exit code 0 only if every check passes.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import subprocess
 import sys
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -44,25 +45,19 @@ MTTD_S = 60.0  # proposal success criterion: MTTD under 60 s
 RESOLVE_SLACK_S = 150.0  # CPU stays high ~70 s after a burst, plus polling and scrape delay
 METRIC_DETECTORS = ("zscore", "ewma")
 FWD_PORT = 18084
+#: Enough to hold the CPU of the services at their limits. With 40, requests queued for so long that
+#: recommendationservice failed its 1 s liveness probe and was restarted: a second, longer fault.
+CLIENTS = 10
 
 
 def evaluate(
-    incidents: list[Incident], burst_started: datetime, burst_ended: datetime, cooldown_s: float
+    incidents: list[Incident],
+    burst_started: datetime,
+    burst_ended: datetime,
+    cooldown_s: float,
+    quiet_s: float = 60.0,
 ) -> list[CheckResult]:
     """Judge the incidents published during one run; `incidents` are in publish order."""
-    first: dict[str, Incident] = {}
-    for incident in incidents:
-        first.setdefault(incident.id, incident)
-    early = [i for i in first.values() if i.opened_at < burst_started]
-    quiet = CheckResult(
-        "quiet",
-        not early,
-        "no incident before the burst"
-        if not early
-        else "incident before the burst for "
-        + ", ".join(sorted({s for i in early for s in i.services})),
-    )
-
     # P4b: the burst target joins an incident the worker opened on the first affected
     # service (often adservice or currencyservice for a frontend burst). Incidents only
     # grow, never merge or drop services, so checking the *latest* snapshot per id is
@@ -72,6 +67,7 @@ def evaluate(
         cur = latest.get(incident.id)
         if cur is None or incident.revision > cur.revision:
             latest[incident.id] = incident
+    quiet = _quiet_check(list(latest.values()), burst_started, quiet_s)
     target = next(
         (i for i in latest.values() if TARGET in i.services and i.opened_at >= burst_started),
         None,
@@ -105,7 +101,7 @@ def evaluate(
             else CheckResult("resolved", True, "resolved before target dropped")
         )
         return [quiet, detected, absorbed, resolved]
-    frozen = _frozen_check(last.anomalies)
+    frozen = _frozen_check(_all_anomalies(snapshots))
 
     closed = next((i for i in snapshots if i.state == "resolved"), None)
     if closed is None or closed.closed_at is None:
@@ -148,20 +144,53 @@ def describe(incidents: list[Incident]) -> list[str]:
     return lines
 
 
+def _quiet_check(latest: list[Incident], burst_started: datetime, quiet_s: float) -> CheckResult:
+    """No incident may open, or still be open, in the `quiet_s` before the burst.
+
+    One that opened and closed during the warm-up is reported but not judged: it comes from what
+    happened before this run, such as the failing requests `make smoke-ingestion` sends.
+    """
+    quiet_started = burst_started - timedelta(seconds=quiet_s)
+    before = [i for i in latest if i.opened_at < burst_started]
+    noisy = [i for i in before if i.closed_at is None or i.closed_at >= quiet_started]
+    if noisy:
+        names = ", ".join(sorted({s for i in noisy for s in i.services}))
+        return CheckResult("quiet", False, f"incident before the burst for {names}")
+    detail = "no incident in the quiet period"
+    if before:
+        names = ", ".join(sorted({s for i in before for s in i.services}))
+        detail += f" (one closed during the warm-up: {names})"
+    return CheckResult("quiet", True, detail)
+
+
+def _all_anomalies(snapshots: list[Incident]) -> list[Anomaly]:
+    """Every anomaly the snapshots ever listed, oldest first.
+
+    A snapshot keeps only the newest few per detector, so when a burst hits many services the
+    last one no longer holds enough of any single service.
+    """
+    seen: dict[tuple[str, str], Anomaly] = {}
+    for snapshot in snapshots:
+        for a in snapshot.anomalies:
+            seen.setdefault((a.detector, a.signal_id), a)
+    return sorted(seen.values(), key=lambda a: a.ts)
+
+
 def _frozen_check(anomalies: list[Anomaly]) -> CheckResult:
     """The baseline must not move while the fault keeps firing (D4; freeze is per-service).
 
     P4b correlation absorbs more services into one incident as the fault spreads; each newly
     affected service gets its own freeze at the moment it joins, so we group by (detector,
-    service) and only require the post-open anomalies within one (detector, service) pair to
-    share a single frozen mean.
+    service, metric) and only require the post-open anomalies within one group to share a single
+    frozen mean.
     """
-    groups: dict[tuple[str, str], list[Anomaly]] = {}
+    groups: dict[tuple[str, str, str], list[Anomaly]] = {}
     for anomaly in anomalies:
         if anomaly.detector not in METRIC_DETECTORS:
             continue
-        groups.setdefault((anomaly.detector, anomaly.service), []).append(anomaly)
-    for (detector, service), mine in sorted(groups.items()):
+        key = (anomaly.detector, anomaly.service, str(anomaly.attrs.get("metric")))
+        groups.setdefault(key, []).append(anomaly)
+    for (detector, service, _metric), mine in sorted(groups.items()):
         later = mine[1:]  # the first anomaly opens the incident; the freeze applies from then on
         frozen = [a for a in later if a.attrs.get("frozen") is True]
         if len(frozen) < 2 or len(frozen) != len(later):
@@ -218,7 +247,7 @@ async def amain() -> int:
     run_id = uuid.uuid4().hex[:6]
     warmup_s = float(os.environ.get("SMOKE_WARMUP_S", "150"))
     quiet_s = float(os.environ.get("SMOKE_QUIET_S", "60"))
-    burst_s = float(os.environ.get("SMOKE_BURST_S", "45"))
+    burst_s = float(os.environ.get("SMOKE_BURST_S", "120"))
     cooldown_s = float(os.environ.get("SMOKE_COOLDOWN_S", "45"))
     redis = Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0"))
     say("INFO", f"P4 detection gate, run {run_id}")
@@ -285,8 +314,8 @@ async def amain() -> int:
         say("INFO", f"quiet period {quiet_s:.0f}s: nothing may open")
         await asyncio.sleep(quiet_s)
         started = datetime.now().astimezone()
-        say("INFO", f"BURST for {burst_s:.0f}s (40 parallel clients)")
-        sent = await burst(base, 40, burst_s)
+        say("INFO", f"BURST for {burst_s:.0f}s ({CLIENTS} parallel clients)")
+        sent = await burst(base, CLIENTS, burst_s)
         ended = datetime.now().astimezone()
         say("INFO", f"burst sent {sent} requests; waiting for the incident to resolve")
         deadline = time.monotonic() + cooldown_s + 240
@@ -295,7 +324,7 @@ async def amain() -> int:
             if target_resolved(await read_incidents(redis, out_stream), started):
                 break
         published = await read_incidents(redis, out_stream)
-        results = evaluate(published, started, ended, cooldown_s)
+        results = evaluate(published, started, ended, cooldown_s, quiet_s)
     finally:
         stop_traffic.set()
         stop_worker.set()
