@@ -13,7 +13,7 @@ imports FastAPI** (standard 01 §1.3, enforced by `tests/unit/test_module_dag.py
 | `/webhooks/alertmanager` | POST | Bearer-secret-authenticated; 1 MiB / 1000-alert limits; produces one `Signal` per firing alert. Unchanged from P3. |
 | `/incidents` | GET | Paginated list. Query: `state`, `service`, `since` (ISO-8601), `limit` (max 100, default 50), `cursor` (incident id). Returns `{items, next_cursor}`. |
 | `/incidents/{id}` | GET | The full incident with ranked candidates and evidence. |
-| `/incidents/{id}/ack` | POST | Mark acknowledged. Requires `X-Actor: <github_username>` (D25). |
+| `/incidents/{id}/ack` | POST | Mark acknowledged. Requires `X-Actor: <github_username>` (D25), the authenticated user. 409 once closed. |
 | `/incidents/{id}/resolve` | POST | Mark resolved. Same `X-Actor` contract. |
 | `/change-events` | GET | K8s change events (D22). Query: `start`, `end` (tz-aware ISO-8601, required), `service`. Returns `{items}`. |
 | `/incidents/{id}` | PATCH / DELETE | **405.** There is no generic mutation endpoint; state transitions are explicit and instrumented. |

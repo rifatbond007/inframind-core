@@ -27,8 +27,8 @@ You own the **core contribution** of InfraMind: deterministic, graph-guided root
 
 ## Components
 
-- `graph.py` — `ServiceGraph` (a **native** directed graph, caller → callee; `networkx` is not a dependency). Edge weight: **`p95_latency_ms * log(call_count)`**, EWMA α=`INFRAMIND_RCA_EWMA_ALPHA` (default 0.1), unbounded — there is no sample cap. An edge below `INFRAMIND_RCA_MIN_OBSERVATIONS` (default 3) is held back from the walk. `decay()` exists and is unit-tested but **nothing schedules it** (`INFRAMIND_RCA_DECAY_HALF_LIFE_S` is read only inside it). `seed_from_signals` (the co-occurrence stub) is called **only from tests** — cold start is the snapshot at `RCA_GRAPH_PATH` or an empty graph. Snapshot to `RCA_GRAPH_PATH` every `INFRAMIND_RCA_SNAPSHOT_INTERVAL_S` (default 60 s) and on `SIGTERM`; a corrupt snapshot logs `ERROR graph_snapshot_unreadable` and falls back to cold start, never crashes.
-- `traversal.py` — walk from symptom toward callees (plus `extra_edges`, the incident's observed failing calls, D30); bound depth. Depth cap is pinned in `docs/standards/06-rca-scoring.md`; do not hard-code a different value in this file.
+- `graph.py` — `ServiceGraph` (a **native** directed graph, caller → callee; `networkx` is not a dependency). Edge weight: **`p95_latency_ms * log(call_count)`**, EWMA α=`INFRAMIND_RCA_EWMA_ALPHA` (default 0.1), unbounded — there is no sample cap. An edge below `INFRAMIND_RCA_MIN_OBSERVATIONS` (default 3) is held back from the walk. The snapshot loop calls `prune()`: edges unseen for `INFRAMIND_RCA_EDGE_TTL_S` (a day) go, and the graph holds at most `INFRAMIND_RCA_MAX_EDGES`. `decay()` stays unscheduled on purpose: it would drop the edge to a callee that is down. `seed_from_signals` (the co-occurrence stub) is called **only from tests** — cold start is the snapshot at `RCA_GRAPH_PATH` or an empty graph. Snapshot to `RCA_GRAPH_PATH` every `INFRAMIND_RCA_SNAPSHOT_INTERVAL_S` (default 60 s) and on `SIGTERM`; a corrupt snapshot logs `ERROR graph_snapshot_unreadable` and falls back to cold start, never crashes.
+- `traversal.py` — walk from symptom toward callees (plus `extra_edges`, the incident's observed failing calls, D30); bound depth and services visited (`INFRAMIND_RCA_MAX_WALK_SERVICES`). Depth cap is pinned in `docs/standards/06-rca-scoring.md`; do not hard-code a different value in this file.
 - `rank.py` — scoring formula. Default starting weights (tune on dev split only):
   ```
   score(s) = w1·anomaly_severity
@@ -37,7 +37,7 @@ You own the **core contribution** of InfraMind: deterministic, graph-guided root
            + w4·change_correlation        # D22
   ```
 - `rank_pagerank.py` — alternative: personalized PageRank weighted by anomaly score (MicroRCA-style). Reads the same `ServiceGraph`.
-- `change_watcher.py` — the in-process K8s API watch (D22). Lives in the RCA worker pod, not a separate `Deployment`. Captures metadata only; never stores `Secret` values. Writes to the `change_events` Postgres table (append-only, D20).
+- `change_watcher.py` — the in-process K8s API watch (D22). Lives in the RCA worker pod, not a separate `Deployment`. Captures metadata only; never stores `Secret` values. LISTs are paged with a byte limit, no error ends a watch, a relist reports what changed in the gap, and the dedup key includes the namespace. Writes to the `change_events` Postgres table (append-only, D20).
 - `change_correlation.py` — the per-candidate scoring function. Signature pinned in `docs/standards/14-change-correlation.md` §14.7: `change_correlation(candidate_service, incident_window, change_events, pre_window_s=1800) -> float`.
 - `evidence.py` — bundle per candidate: linked anomalies, log lines, metric snapshots, spans, change events. Built **during** the walk (D15), not after.
 

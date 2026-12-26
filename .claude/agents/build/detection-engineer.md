@@ -37,6 +37,8 @@ Shared pieces: `config.py` (params, per-metric noise floors and direction, env l
 - Every detector is **per-service** stateful (per `(service, metric)` for metrics). No global thresholds, no global windows.
 - **Noise floors and direction** come from `config.py` profiles. Never divide by a raw standard deviation, and never alert on a resource gauge going down (a service going idle is not a fault).
 - A redelivered signal must be a no-op; time is the signal's `ts`, never the wall clock (D6).
+- **Spans carry whatever name and time their sender chose.** `DetectionEngine` ignores Jaeger and Loki events more than an hour behind the newest signal and, once Prometheus has reported any pod, Jaeger signals for a service without pods (`INFRAMIND_DETECTION_KNOWN_WORKLOADS_ONLY=false` turns that off).
+- Keep per-service state in `base.Tracked` (least recently used, bounded), never in a plain dict.
 - Tune on the **dev** split; report on the **test** split. Never tune on the test set.
 - Keep `docs/standards/05-add-detector.md` and this file in step with the code in the same change.
 

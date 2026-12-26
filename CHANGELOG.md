@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `127.0.0.1`, and Grafana logs in with a SELECT-only role over the `kind` docker network.
 
 ### Fixed
+- Jaeger no longer runs out of memory under load: it keeps the newest 4000 traces, with a 1Gi limit.
+- `make smoke-detection` no longer depends on scrape timing: a 120 s burst with 10 clients, and every
+  incident snapshot is read.
+- `CODEOWNERS` names GitHub accounts that exist, so reviewers are requested automatically.
 - `GET /incidents?since=` now takes a timezone-aware ISO 8601 timestamp; a naive one gives
   422. It was sent to Postgres as a string, so every filtered call failed with 503.
 - `CHANGE_CORRELATION_PRE_WINDOW_S` (D22) now reaches both rankers; it was parsed and never
