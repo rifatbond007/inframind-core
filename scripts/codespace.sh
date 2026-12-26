@@ -164,6 +164,16 @@ cmd_ports() {
 
 cmd_k8lens() {
   local cs
+  if [ "${CODESPACES:-}" = "true" ]; then
+    log_fail "you are inside the codespace; run 'make codespace-k8lens' on the laptop"
+    log_warn "  (here, 'make k8lens' starts the dashboard without opening it on the laptop)"
+    exit 1
+  fi
+  if (exec 3<>/dev/tcp/127.0.0.1/3000) 2>/dev/null; then
+    log_fail "port 3000 is already in use on this machine"
+    log_warn "  if an earlier 'make codespace-k8lens' is still running, just open http://localhost:3000"
+    exit 1
+  fi
   cmd_run k8lens
   cs="$(find_cs)"
   log_info "forwarding K8Lens to http://localhost:3000 (Ctrl+C to stop)"
