@@ -10,7 +10,7 @@ make up
 `make up` is `postgres-credentials kind obs boutique chaos watcher-kubeconfig` followed by
 `docker compose up -d`. The Postgres passwords are random per machine: `postgres-credentials`
 writes them to `.env`, and `make up` applies them to the database, including a volume created
-earlier. Postgres is published on `127.0.0.1` only.
+earlier. Postgres and Redis are published on `127.0.0.1` only.
 It brings up, in order:
 
 1. **`kind` cluster** — 1 control + 1 worker (`inframind`; context `kind-inframind`), via

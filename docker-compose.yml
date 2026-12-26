@@ -43,7 +43,9 @@ services:
     container_name: inframind-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      # Loopback only: Redis has no password, and whoever reaches it can forge incidents.
+      # The services use redis:6379 on the compose network; this is for host tools and tests.
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:

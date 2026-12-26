@@ -122,6 +122,16 @@ def test_postgres_has_no_committed_password_and_is_loopback_only() -> None:
     assert source["secureJsonData"]["password"] == "GRAFANA_DB_PASSWORD"
 
 
+def test_redis_is_loopback_only() -> None:
+    """Redis has no password, so its port must never be open to the network."""
+    import yaml
+
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
+    assert services["redis"]["ports"] == ["127.0.0.1:6379:6379"]
+    # Not on the `kind` network either: cluster workloads have no reason to reach the bus.
+    assert "networks" not in services["redis"]
+
+
 def test_env_example_documents_the_p7_evaluation_keys() -> None:
     """Every `INFRAMIND_EVAL_*` key `EvalParams` reads is present in the template.
 
