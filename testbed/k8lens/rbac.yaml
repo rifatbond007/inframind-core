@@ -1,0 +1,58 @@
+# The view-only identity of the optional K8Lens dashboard (`make k8lens`). K8Lens has no login,
+# so whoever opens the page sees what this account sees: no `secrets`, and no `nodes/proxy`
+# or `pods/exec`, which would allow running commands in pods. Applied by run.sh.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8lens-viewer
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: k8lens-viewer
+rules:
+  - apiGroups: [""]
+    resources:
+      - configmaps
+      - endpoints
+      - events
+      - limitranges
+      - namespaces
+      - nodes
+      - persistentvolumeclaims
+      - persistentvolumes
+      - pods
+      - pods/log
+      - replicationcontrollers
+      - resourcequotas
+      - serviceaccounts
+      - services
+    verbs: ["get", "list", "watch"]
+  - apiGroups:
+      - apiextensions.k8s.io
+      - apps
+      - autoscaling
+      - batch
+      - discovery.k8s.io
+      - metrics.k8s.io
+      - networking.k8s.io
+      - policy
+      - rbac.authorization.k8s.io
+      - scheduling.k8s.io
+      - storage.k8s.io
+    resources: ["*"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: k8lens-viewer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: k8lens-viewer
+subjects:
+  - kind: ServiceAccount
+    name: k8lens-viewer
+    namespace: default

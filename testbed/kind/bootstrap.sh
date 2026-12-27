@@ -82,7 +82,7 @@ if kind get clusters 2>/dev/null | grep -qx "$CLUSTER_NAME"; then
     log_warn "  fix: make down && make up   (the node state is wedged; recreate it)"
     exit 1
   fi
-  log_info "next: make kind-status"
+  log_info "next: make status"
   exit 0
 fi
 
@@ -148,5 +148,5 @@ fi
 # --- summary ---
 log_ok "cluster '$CLUSTER_NAME' is up (context: $CONTEXT_NAME)"
 log_info "  kubectl --context $CONTEXT_NAME get nodes"
-log_info "  next: make kind-status    (verify)"
+log_info "  next: make status         (verify)"
 log_info "        slice 3 -> make obs (installs observability)"

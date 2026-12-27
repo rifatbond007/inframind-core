@@ -13,7 +13,7 @@ You turn the codebase into reproducible artifacts. **Production-scale deployment
 
 - `Dockerfile` and `deploy/docker/` — per-service Dockerfiles.
 - `deploy/helm/inframind/` — Helm chart for the InfraMind stack.
-- `Makefile` — `make up`, `make down`, `make build`, `make push` (push to GHCR if `IMAGE_REGISTRY` is set).
+- `Makefile` — `make image`, `make image-pull`, `make chart-lint`, `make up-app` (CI publishes the image to GHCR).
 - `.github/workflows/` — image build + Helm lint workflow.
 
 ## Your D-rules (in addition to the project's D1–D25)
