@@ -68,7 +68,7 @@ make test
 can rewrite a file. The whole config excludes `^evaluation/results/final/`, so no hook may
 rewrite the scored run's CSVs.
 
-The full five-gate list is in `docs/standards/08-commit-protocol.md` §8.5.
+The full gate list is in `docs/standards/08-commit-protocol.md` §8.5.
 
 ## Coding standards
 

@@ -117,8 +117,7 @@ Heavy deps bloat the image and have no role in the project.
 - `[tool.pytest.ini_options]` — `testpaths = ["tests"]`, `asyncio_mode = "auto"`,
   `addopts = ["-ra", "--strict-markers", "--strict-config"]`, markers `integration` and `e2e`.
   `testpaths` is the whole `tests/` tree, not `tests/unit`; the integration and e2e tests
-  **self-skip** when their backend is unreachable, so a plain `pytest -q` is safe. `make test-all`
-  passes `-m ""` to deselect nothing and force them to run.
+  **self-skip** when their backend is unreachable, so a plain `pytest -q` is safe.
 - `[tool.setuptools.package-data]` — every non-Python file the code reads at runtime. Today that
   is `inframind.llm = ["prompts/*.j2"]`; without it the wheel (and so the image) shipped no
   prompt template and every LLM call fell back to the deterministic summary. Pinned by

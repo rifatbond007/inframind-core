@@ -33,7 +33,7 @@
 #   2. raise its limit here (and re-`make boutique`); for 8 GiB+ hosts
 #      you can restore the upstream values, or bump loadgenerator
 #      to 1 replica in loadgenerator-scale.yaml
-#   3. long-term: switch to the `make testbed-full` profile (2c2w,
+#   3. long-term: switch to the full-memory profile (2c2w,
 #      16 GiB+ hosts, documented in testbed/README.md §7)
 #
 # References:

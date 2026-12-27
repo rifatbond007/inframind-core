@@ -18,6 +18,7 @@ testbed/
 ├── helm-values/       (kube-prometheus-stack, loki, alloy, jaeger, chaos-mesh)
 ├── boutique/          (Online Boutique kustomize + memory/tracing patches)
 ├── chaos/             (5 Chaos Mesh CRs + install.sh)
+├── k8lens/            (optional dashboard: view-only RBAC + run.sh)
 ├── smoke.sh           (the P1 -> P2 gate)
 └── smoke_ingestion.py (the P3 gate: API + collectors + a real Alertmanager alert)
 ```
@@ -49,7 +50,7 @@ compatibility is sensitive.
 
 You also need `docker` (this dev box has 29.x; ≥ 24 is fine) and ≥ 6 GiB
 of free RAM for the slim default profile, or ≥ 16 GiB for the
-`make testbed-full` profile.
+full-memory profile (section 7).
 
 ## 3. Quick start (slim default, ≤ 5.5 GiB)
 
@@ -138,6 +139,19 @@ A green smoke test is the precondition for any later phase work. If any
 check is red, `make down` and start over — do not investigate mid-state
 (standard 09 §9.8).
 
+### Optional dashboard: `make k8lens`
+
+[K8Lens](https://www.k8lens.dev/docs) shows the cluster's pods, workloads, events and logs in
+the browser. Run `make k8lens`, open http://localhost:3000 and click **Auto-detect clusters**.
+With the cluster in the codespace, run `make codespace-k8lens` on the laptop instead and keep it
+running.
+
+It is not part of `make up` and no InfraMind code depends on it. It has no login, so it is
+published on `127.0.0.1` only and uses a view-only account that cannot read Secrets (the Secrets
+page says "Access denied", and Helm releases, which are stored as Secrets, are missing). Its
+telemetry is off. The token lasts 30 days; run `make k8lens` again after that or after recreating
+the cluster. `make k8lens-delete`, `make kind-delete` and `make down` remove it.
+
 ## 5. Teardown
 
 ```bash
@@ -188,7 +202,7 @@ For deeper landmines, read [`docs/standards/09-testbed-ops.md`](../docs/standard
 | Profile | When to use | What it costs |
 |---------|-------------|---------------|
 | **slim default** (the default) | This dev box, 7-8 GiB RAM | 1c1w, replicas=1, 6h retention, ≤ 5.5 GiB working set |
-| **`make testbed-full`** (commented in the Makefile) | 16-32 GiB machine, supervisor or eval runs | 2c2w, replicas=2, 24h retention, ≤ 12 GiB working set |
+| **full-memory** (no make target; edit the values files) | 16-32 GiB machine, supervisor or eval runs | 2c2w, replicas=2, 24h retention, ≤ 12 GiB working set |
 
 Switching profiles is a value-file change plus a `make down && make up`
 cycle. Do not edit values files mid-run.
@@ -212,6 +226,7 @@ Then, as usual:
 |---|---|
 | `make up` | creates the codespace on first use (setup takes a few minutes), then runs `make up` there |
 | `make codespace-ports` | forwards 30300/30090/30093/30686/30100/8080 to localhost (keep it running in its own terminal); Grafana stays at http://localhost:30300 (user `admin`, password `INFRAMIND_GRAFANA_ADMIN_PASSWORD` in `.env`) |
+| `make codespace-k8lens` | starts the K8Lens dashboard in the codespace and forwards it to http://localhost:3000 |
 | `make eval-live EVAL_SET=… SCENARIO=…` | starts the recording **detached** in the codespace; follow with `make codespace-logs` |
 | `make codespace-fetch` | copies `evaluation/fixtures` and `evaluation/results` back to the laptop, to commit there |
 | `make down` | tears the testbed down in the codespace, **then stops the codespace** |

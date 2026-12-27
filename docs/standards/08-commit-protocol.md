@@ -159,17 +159,15 @@ D24 specified a `scripts/check_progress.py` hook that would refuse a code-touchi
 `docs/PROGRESS.md` change. It was never written (see standard 15), so the row is a convention the
 reviewer checks, not a gate.
 
-## 8.5 The five gates
+## 8.5 The gates
 
 Before any claim of "done":
 
 1. `make lint` — `ruff check src tests`, `ruff format --check src tests`, `mypy src`.
 2. `make test` — `pytest -q` over the whole `tests/` tree; integration and e2e tests self-skip
    when their backend is absent.
-3. `make test-all` — `pytest -q -m ""`, which deselects nothing and forces the integration and
-   e2e tests to run.
-4. `pre-commit run --all-files` — clean.
-5. `docs/PROGRESS.md` updated.
+3. `pre-commit run --all-files` — clean.
+4. `docs/PROGRESS.md` updated.
 
 These are the `phase-gates` skill's per-PR version. `make e2e` is named in the `commit-protocol`
 skill's gate table but **is not a Makefile target**; the testbed gate is `make smoke-testbed` /
