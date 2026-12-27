@@ -9,13 +9,11 @@ to query Postgres.
 from __future__ import annotations
 
 import json
-from typing import Literal
 
 from inframind.common.ids import new_ulid
 from inframind.common.logging import get_logger
 
-ChannelName = Literal["console", "webhook", "slack", "email"]
-SinkStatus = Literal["delivered", "queued", "failed"]
+from .types import SinkStatus
 
 logger = get_logger(__name__)
 
@@ -33,4 +31,4 @@ def send(payload: dict[str, object]) -> tuple[str, SinkStatus]:
     return alert_id, "delivered"
 
 
-__all__ = ["ChannelName", "SinkStatus", "send"]
+__all__ = ["SinkStatus", "send"]

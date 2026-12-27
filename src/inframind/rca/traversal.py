@@ -47,7 +47,8 @@ def walk_toward_callees(
     cyclic topology terminates. Results are ordered by ``(depth, service)`` for determinism.
 
     The symptom service itself is included as the depth-0 candidate; every other candidate is
-    strictly deeper. `max_depth` bounds how far the walk travels.
+    strictly deeper. `max_depth` bounds how far the walk travels and `params.max_walk_services`
+    how many services it visits.
 
     `extra_edges` (caller -> callees) are calls the incident itself observed failing (D30):
     walkable for this walk only, never written into the graph.
@@ -70,6 +71,8 @@ def walk_toward_callees(
                 continue
             if callee in visited:
                 continue
+            if len(visited) >= params.max_walk_services:
+                break
             visited.add(callee)
             next_candidate = Candidate(
                 service=callee,

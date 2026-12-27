@@ -1,10 +1,18 @@
 # testbed/chaos/pod-kill.yaml
 #
 # PodChaos: kill the `frontend` pod once on apply, bounded to a 5-min
-# window. This is the P1 → P2 gate check #6 — Prometheus records a
-# `kube_pod_container_status_restarts_total` increment, Loki shows
-# a `Killing` log line, and (if OTel is wired) Jaeger shows a
-# `frontend` trace ending in error.
+# window. This is the P1 → P2 gate check #6 — Prometheus records a new
+# `kube_pod_created` for a frontend pod, Loki shows logs from both the
+# killed pod and its replacement, and Jaeger shows a `frontend` trace.
+#
+# What the smoke test asserts (testbed/smoke.sh check_pod_kill):
+#   - prom:   `max(kube_pod_created{namespace="default",pod=~"frontend-.*"})`
+#             moves forward. NOT the restart counter — that belongs to
+#             the pod that was deleted, so it never increments.
+#   - loki:   >= 2 distinct frontend `pod` label values in the last
+#             15 min. NOT a `Killing` line — that is a Kubernetes event
+#             reason, not a pod log line, so it never reaches Loki.
+#   - jaeger: at least one `frontend` trace in the last 5 min.
 #
 # Why no `scheduler.cron`: chaos-mesh 2.7.x dropped the `scheduler`
 # field on individual CRs (PodChaos/StressChaos/NetworkChaos). The
@@ -19,7 +27,7 @@
 # Then wait ~30s and check:
 #   kubectl --context kind-inframind get podchaos -n chaos-testing
 #   promtool query instant http://localhost:30090 \
-#     'sum(increase(kube_pod_container_status_restarts_total{namespace="default",pod=~"frontend-.*"}[5m]))'
+#     'max(kube_pod_created{namespace="default",pod=~"frontend-.*"})'
 #
 # Cleanup with:
 #   kubectl --context kind-inframind delete -f testbed/chaos/pod-kill.yaml

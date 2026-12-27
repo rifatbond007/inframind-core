@@ -24,9 +24,16 @@ WINDOW = {"start": "2026-11-20T11:00:00+00:00", "end": "2026-11-20T13:00:00+00:0
 
 @pytest.fixture
 async def client() -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app(FakeAsyncRedis(), webhook_secret="s3cret", postgres_pool=object())
+    app = create_app(
+        FakeAsyncRedis(),
+        webhook_secret="s3cret",
+        postgres_pool=object(),
+        api_users={"rifatbond007": "tok"},
+    )
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://api"
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://api",
+        auth=("rifatbond007", "tok"),
     ) as c:
         yield c
 

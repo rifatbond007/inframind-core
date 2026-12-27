@@ -40,7 +40,9 @@ async def test_metrics_keeps_the_p6_head_block(transport: httpx.ASGITransport) -
     assert "# TYPE inframind_uptime_seconds gauge" in body
 
 
-async def test_metrics_appends_the_six_pipeline_families(transport: httpx.ASGITransport) -> None:
+async def test_metrics_appends_the_eight_pipeline_families(
+    transport: httpx.ASGITransport,
+) -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://api") as client:
         body = (await client.get("/metrics")).text
     for name in (
@@ -50,6 +52,8 @@ async def test_metrics_appends_the_six_pipeline_families(transport: httpx.ASGITr
         "inframind_rca_ranking_duration_seconds",
         "inframind_llm_call_duration_seconds",
         "inframind_alerts_sent",
+        "inframind_graph_call_latency_seconds",
+        "inframind_call_errors",
     ):
         assert name in body, f"/metrics is missing {name}"
 

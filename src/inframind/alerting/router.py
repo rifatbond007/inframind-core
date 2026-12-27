@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
 from inframind.common.incident import Incident
 from inframind.common.logging import get_logger
@@ -37,11 +37,9 @@ from . import sinks
 from .config import AlertingParams
 from .dedup import DedupTracker
 from .payload import build_payload
+from .sinks.types import ChannelName, SinkStatus
 
 logger = get_logger(__name__)
-
-ChannelName = Literal["console", "webhook", "slack", "email"]
-SinkStatus = Literal["delivered", "queued", "failed"]
 
 
 @dataclass(frozen=True)
@@ -57,6 +55,7 @@ class DispatchResult:
 
     @property
     def delivered_any(self) -> bool:
+        """Whether at least one sink reported `delivered` for this dispatch."""
         return any(status == "delivered" for _, _, status in self.outcomes)
 
 
@@ -65,7 +64,10 @@ class AlertRouter:
 
     def __init__(self, params: AlertingParams | None = None) -> None:
         self._params = params or AlertingParams()
-        self._dedup = DedupTracker(window_s=self._params.dedup_window_s)
+        self._dedup = DedupTracker(
+            window_s=self._params.dedup_window_s,
+            max_per_window=self._params.max_alerts_per_window,
+        )
 
     def should_dispatch(self, incident: Incident) -> bool:
         """True iff `dispatch` would alert for `incident` now. Has no side effects.

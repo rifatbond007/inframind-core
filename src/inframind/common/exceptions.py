@@ -6,18 +6,12 @@ from __future__ import annotations
 class InfraMindError(Exception):
     """Base class for every InfraMind domain error."""
 
-
-class IngestionError(InfraMindError):
-    """A collector failed to pull or map a backend payload."""
-
-
-class DetectionError(InfraMindError):
-    """A detector failed to evaluate a signal window."""
-
-
-class RcaError(InfraMindError):
-    """The RCA stage failed to build or rank candidates."""
+    #: True when the same call can succeed later without any change (a backend is down). The bus
+    #: retries such an entry for as long as it takes instead of dead-lettering it (D20).
+    transient = False
 
 
 class BusError(InfraMindError):
     """The event bus could not publish or read a message."""
+
+    transient = True

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, replace
 
 from inframind.common.config import load_prefixed
 
@@ -63,31 +63,19 @@ class EvalParams:
     # Refuse to overwrite an existing results directory unless this is true.
     allow_overwrite: bool = False
 
-    # The two scenario set names. `eval-all` runs them both as one invocation.
-    sets: tuple[str, ...] = ("dev", "test")
-
     # Optional per-run seed override. None means "honour each scenario's seed".
     seed_override: int | None = None
 
-    # Whether to run the ablations in `make eval-ablation`. default on.
-    run_ablations: bool = True
-
-    # Whether to run the four D7 baselines alongside InfraMind. default on.
+    # Whether to run the six D7 baselines alongside InfraMind. default on.
     run_baselines: bool = True
-
-    # Extra env keys we recognise but don't expose on the dataclass yet.
-    extra: dict[str, str] = field(default_factory=dict)
 
 
 def load_eval_params(env: Mapping[str, str] | None = None) -> EvalParams:
     """Build `EvalParams` from env (`os.environ` when `env` is None)."""
     base = load_prefixed(EvalParams, "INFRAMIND_EVAL", env)
-    seed_raw = (env or os.environ).get("INFRAMIND_EVAL_SEED", "").strip()
+    source = os.environ if env is None else env
+    seed_raw = source.get("INFRAMIND_EVAL_SEED", "").strip()
     seed_override = int(seed_raw) if seed_raw else None
-    # Replace seed_override in the frozen dataclass via a fresh construction (frozen
-    # dataclasses cannot be assigned to); dataclasses.replace handles this cleanly.
-    from dataclasses import replace
-
     return replace(base, seed_override=seed_override)
 
 

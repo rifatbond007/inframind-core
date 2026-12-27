@@ -22,12 +22,10 @@ service (D4) changes nothing about its scoring.
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal, SignalType, Source
 
-from .base import FrozenServices
+from .base import FreezeMixin, FrozenServices, Tracked
 from .config import PodReplacementParams
 
 
@@ -42,15 +40,18 @@ def pod_of(signal: Signal) -> str | None:
     return pod if isinstance(pod, str) and pod else None
 
 
-class PodReplacementDetector:
-    """Fires once per new pod of an already-established service."""
+class PodReplacementDetector(FreezeMixin):
+    """Fires once per new pod of an already-established service.
+
+    It has no baseline to stop learning; freezing only marks the service (reported in attrs).
+    """
 
     name = "pod_replaced"
 
     def __init__(self, params: PodReplacementParams | None = None) -> None:
         self._params = params or PodReplacementParams()
-        self._first_seen: dict[str, float] = {}  # service -> ts it was first observed
-        self._pods: dict[str, dict[str, float]] = {}  # service -> pod -> last seen ts
+        self._first_seen: Tracked[str, float] = Tracked()  # service -> ts it was first observed
+        self._pods: Tracked[str, dict[str, float]] = Tracked()  # service -> pod -> last seen ts
         self._frozen = FrozenServices()
 
     def update(self, signal: Signal) -> Anomaly | None:
@@ -61,8 +62,8 @@ class PodReplacementDetector:
         p = self._params
         t = signal.ts.timestamp()
         service = signal.service
-        first = self._first_seen.setdefault(service, t)
-        pods = self._pods.setdefault(service, {})
+        first = self._first_seen.get_or_create(service, lambda: t)
+        pods = self._pods.get_or_create(service, dict)
         for name, last in list(pods.items()):
             if t - last > p.pod_ttl_s:
                 del pods[name]
@@ -91,15 +92,3 @@ class PodReplacementDetector:
                 "frozen": self._frozen.is_frozen(service),
             },
         )
-
-    def freeze(self, service: str, ts: datetime) -> None:
-        """Record that `service` is frozen; this detector has no baseline to stop learning."""
-        self._frozen.freeze(service)
-
-    def unfreeze(self, service: str) -> None:
-        """Clear the frozen mark for `service`."""
-        self._frozen.unfreeze(service)
-
-    def is_frozen(self, service: str) -> bool:
-        """Return whether `service` is marked frozen."""
-        return self._frozen.is_frozen(service)

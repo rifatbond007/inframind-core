@@ -493,3 +493,41 @@ def test_an_observed_failing_call_ranks_the_callee_above_its_caller() -> None:
 
     without = rank_candidates("inc", ["frontend", "cartservice"], frontend, graph, window=window)
     assert "cartservice" not in [c.service for c in without][:1]
+
+
+# --- change-correlation pre-window (D22, standard 14.7) ---
+
+
+def _rollout(service: str, minutes_before_open: float):
+    from inframind.rca.change_correlation import ChangeEvent
+
+    return ChangeEvent(
+        service=service,
+        kind="deployment_rollout",
+        resource=f"deploy/{service}",
+        occurred_at=T0 - timedelta(minutes=minutes_before_open),
+    )
+
+
+@pytest.mark.parametrize("ranker", [rank_candidates, rank_pagerank])
+def test_rankers_use_the_configured_change_pre_window(
+    warm_graph: ServiceGraph, incident_window: tuple, ranker
+) -> None:
+    """A rollout 40 min before open is outside the default 30 min pre-window, inside 60 min."""
+    events = [_rollout("paymentservice", 40)]
+
+    def payment(params: RCAParams) -> float:
+        ranked = ranker(
+            "inc-1",
+            ["frontend"],
+            _fault_anomalies(),
+            warm_graph,
+            events,
+            window=incident_window,
+            params=params,
+            top_k=10,
+        )
+        return next(c.change_correlation for c in ranked if c.service == "paymentservice")
+
+    assert payment(RCAParams()) == 0.0
+    assert payment(RCAParams(change_correlation_pre_window_s=3600.0)) > 0.0

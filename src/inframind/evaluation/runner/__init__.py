@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from .replay import (
     ReplayError,
-    ReplayInputs,
-    ReplayResult,
     Scorer,
     make_run_id,
     replay_run,
@@ -19,8 +17,6 @@ from .replay import (
 
 __all__ = [
     "ReplayError",
-    "ReplayInputs",
-    "ReplayResult",
     "Scorer",
     "make_run_id",
     "replay_run",

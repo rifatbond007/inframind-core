@@ -8,6 +8,7 @@ ranked candidates the RCA stage produces; it never picks the root cause (D1).
 - `config.py` — `LLMParams` and `load_llm_params`. `temperature` is pinned to 0 by
   `client.TEMPERATURE`; the dataclass has no field for it on purpose so a runtime override
   is impossible.
+- `types.py` — `LLMSummary` and `LLMClaim`, the frozen output contract (standard 07.3, 07.4).
 - `redact.py` — D9 redaction. Layers on top of `common/redact` with K8s `kind: Secret`
   blocks, `data:` payload stripping, hashed pod/node names, and a long-token fallback.
 - `prompts/rca_summary.v1.j2` — pinned template. Every edit bumps to `v2`, etc.
@@ -19,8 +20,8 @@ ranked candidates the RCA stage produces; it never picks the root cause (D1).
   deterministic template fallback.
 - `cache.py` — reproducibility cache keyed by
   `(scenario_id, prompt_version, evidence_bundle_hash, model)` (standard 07.7).
-- `pipeline.py` — `explain()` ties it all together. The single entry point for the RCA
-  worker and the evaluation harness.
+- `pipeline.py` — `explain()` ties it all together. The single entry point, called by
+  `inframind.main` (the D28 composition root) and the evaluation harness.
 
 ## Hard rules
 

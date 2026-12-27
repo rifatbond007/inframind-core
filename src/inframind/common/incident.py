@@ -8,7 +8,7 @@ RCA outputs (candidates, summary, alerts) are added downstream; they are not on 
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .anomaly import Anomaly
 from .ids import new_ulid
 from .signal import UNKNOWN_SERVICE, Severity, normalise_service
+from .validation import as_aware_utc, reject_epoch
 
 IncidentState = Literal["open", "acknowledged", "resolved", "expired"]
 _CLOSED_STATES = ("resolved", "expired")
@@ -50,18 +51,16 @@ class Incident(BaseModel):
     @field_validator("opened_at", "updated_at", "closed_at", mode="before")
     @classmethod
     def _not_an_epoch(cls, v: Any) -> Any:
-        if isinstance(v, int | float):  # bool is an int subclass
-            raise ValueError("timestamps must be datetimes or ISO-8601 strings, not epoch numbers")
-        return v
+        return reject_epoch(
+            v, "timestamps must be datetimes or ISO-8601 strings, not epoch numbers"
+        )
 
     @field_validator("opened_at", "updated_at", "closed_at")
     @classmethod
     def _aware_utc(cls, v: datetime | None) -> datetime | None:
         if v is None:
             return None
-        if v.tzinfo is None or v.utcoffset() is None:
-            raise ValueError("timestamps must be timezone-aware")
-        return v.astimezone(UTC)
+        return as_aware_utc(v, "timestamps must be timezone-aware")
 
     @field_validator("services")
     @classmethod

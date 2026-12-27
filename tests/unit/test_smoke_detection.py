@@ -100,6 +100,18 @@ def test_an_incident_before_the_burst_fails_quiet_only() -> None:
     assert [n for n, r in results.items() if not r.ok] == ["quiet"]
 
 
+def test_an_incident_that_closed_during_the_warm_up_is_reported_not_judged() -> None:
+    leftover = incident("resolved", 2, -200, closed=-90, iid="01LEFT", service="cartservice")
+    results = run([leftover, *healthy()])
+    assert results["quiet"].ok
+    assert "cartservice" in results["quiet"].detail
+
+
+def test_a_warm_up_incident_still_open_in_the_quiet_minute_fails_quiet() -> None:
+    lingering = incident("resolved", 2, -200, closed=-30, iid="01LING", service="cartservice")
+    assert not run([lingering, *healthy()])["quiet"].ok
+
+
 def test_opening_more_than_60_seconds_after_the_burst_fails_detected() -> None:
     slow = [
         incident("open", 1, 61),
@@ -138,6 +150,32 @@ def test_fewer_than_two_frozen_anomalies_cannot_prove_the_freeze() -> None:
     thin = healthy()
     thin[1] = incident("resolved", 2, 20, closed=150, anomalies=thin[1].anomalies[:2])
     assert not run(thin)["frozen"].ok
+
+
+def test_the_freeze_is_proven_across_snapshots_when_the_last_one_dropped_the_evidence() -> None:
+    full = healthy()[1].anomalies
+    snapshots = [
+        incident("open", 1, 20, anomalies=full[:2]),
+        incident("open", 2, 20, anomalies=full[2:3]),
+        incident("resolved", 3, 20, closed=150, anomalies=full[3:]),
+    ]
+    assert run(snapshots)["frozen"].ok
+
+
+def test_two_metrics_of_one_service_are_not_mistaken_for_a_moving_baseline() -> None:
+    mixed = healthy()
+    memory = [
+        anomaly(t, frozen=t > 21, mean=5e7).model_copy(
+            update={
+                "signal_id": f"mem-{t}",
+                "attrs": {"frozen": t > 21, "mean": 5e7, "metric": "m"},
+            }
+        )
+        for t in (21, 36, 51)
+    ]
+    both = [*mixed[1].anomalies, *memory]
+    mixed[1] = incident("resolved", 2, 20, closed=150, anomalies=both)
+    assert run(mixed)["frozen"].ok
 
 
 def test_no_resolve_fails_resolved() -> None:

@@ -31,10 +31,20 @@ allInOne:
       value: "0.0.0.0:4317"
     - name: COLLECTOR_OTLP_HTTP_HOST_PORT
       value: "0.0.0.0:4318"
+    # The in-memory store keeps every trace unless told otherwise, so any limit is reached in the
+    # end. The oldest go first. The Jaeger collector reads a trace within about 70 s (30 s poll,
+    # 30 s overlap, 10 s settle), some 3200 traces at the 45 requests/s this app can serve.
+    # 10000 did not fit: 5600 product-page traces already held about 750 MiB.
+    - name: MEMORY_MAX_TRACES
+      value: "4000"
+    # Makes the Go runtime collect garbage before the kernel kills the container.
+    - name: GOMEMLIMIT
+      value: "900MiB"
   resources:
     limits:
       cpu: 500m
-      memory: 512Mi
+      # A burst of 2000 requests passed 512Mi within 30 s (OOMKilled, all traces lost).
+      memory: 1Gi
     requests:
       cpu: 100m
       memory: 256Mi

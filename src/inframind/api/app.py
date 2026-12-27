@@ -1,23 +1,26 @@
 """FastAPI app factory — `/healthz`, `/readyz`, `/metrics`, the Alertmanager webhook, and the incident routes.
 
 The P3 surface (`/healthz`, `/webhooks/alertmanager`) is unchanged. P6 adds the readiness
-probe, the Prometheus endpoint, and the incident routes; the Postgres pool and the
-alerting router are optional keyword-only arguments so the existing webhook tests (which
-run without storage) keep passing.
+probe, the Prometheus endpoint, and the incident routes; the Postgres pool is an optional
+keyword-only argument so the existing webhook tests (which run without storage) keep
+passing.
 """
 
 from __future__ import annotations
 
 import os
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 
 import asyncpg
-from fastapi import FastAPI, Response, status
+from fastapi import FastAPI, Request, Response, status
 from redis.asyncio import Redis
 
-from inframind.alerting import AlertRouter
 from inframind.api.alertmanager import router as alertmanager_router
 from inframind.api.change_events import router as change_events_router
+from inframind.api.deps import host_allowed
 from inframind.api.incidents import router as incidents_router
+from inframind.common.api_users import load_api_users
+from inframind.common.lifecycle import redis_url
 from inframind.common.logging import configure_logging, get_logger
 
 logger = get_logger(__name__)
@@ -28,14 +31,19 @@ def create_app(
     *,
     webhook_secret: str,
     postgres_pool: asyncpg.Pool | None = None,
-    alerting_router: AlertRouter | None = None,
+    api_users: Mapping[str, str] | None = None,
+    allowed_hosts: Iterable[str] = (),
 ) -> FastAPI:
     """Build the app.
 
     `webhook_secret` is the bearer token Alertmanager must present.
-    `postgres_pool` and `alerting_router` are optional; without them the incident routes
-    and `/readyz` report "storage not configured" rather than crashing at boot, which is
-    what keeps the P3 test suite honest.
+    `postgres_pool` is optional; without it the incident routes and `/readyz` report
+    "storage not configured" rather than crashing at boot, which is what keeps the P3
+    test suite honest.
+    `api_users` maps username to token for the incident and change-event routes; without any
+    those routes answer 503 rather than serving everyone.
+    `allowed_hosts` are extra public names to answer to (an ingress host); any other request
+    under a domain name gets 421 (`deps.host_allowed`).
     """
     if not webhook_secret:
         raise ValueError("webhook secret must not be empty (INFRAMIND_ALERT_WEBHOOK_SECRET)")
@@ -43,7 +51,17 @@ def create_app(
     app.state.redis = redis
     app.state.webhook_secret = webhook_secret
     app.state.postgres_pool = postgres_pool
-    app.state.alerting_router = alerting_router
+    app.state.api_users = dict(api_users or {})
+    hosts = frozenset(h.strip().lower() for h in allowed_hosts if h.strip())
+
+    @app.middleware("http")
+    async def check_host(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        if not host_allowed(request.headers.get("host", ""), hosts):
+            return Response("unknown host\n", status_code=421, media_type="text/plain")
+        return await call_next(request)
+
     app.include_router(alertmanager_router)
     app.include_router(incidents_router)
     app.include_router(change_events_router)
@@ -128,6 +146,9 @@ def main() -> None:
     import uvicorn
 
     configure_logging()
+    api_users = load_api_users()  # a malformed value stops the boot
+    if not api_users:
+        logger.warning("api_users_not_configured", closed_routes="/incidents, /change-events")
 
     async def _serve() -> None:
         pool = None
@@ -142,10 +163,12 @@ def main() -> None:
             pool = None
 
         app = create_app(
-            Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0")),
+            Redis.from_url(redis_url()),
             webhook_secret=os.environ.get("INFRAMIND_ALERT_WEBHOOK_SECRET", ""),
             postgres_pool=pool,
-            # No AlertRouter here: alerts are dispatched by the rca process, next to the
+            api_users=api_users,
+            allowed_hosts=os.environ.get("INFRAMIND_API_ALLOWED_HOSTS", "").split(","),
+            # No alerting router: alerts are dispatched by the rca process, next to the
             # ranking they describe (D28, standard 06b.4). This process reads them back.
         )
         config = uvicorn.Config(

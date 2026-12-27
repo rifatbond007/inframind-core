@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-GITHUB_USERS = {"@rifatbond007", "@moneem-07", "@promerayhan"}
+GITHUB_USERS = {"@rifatbond007", "@Moneemabdullah", "@rayho30"}
 
 
 def test_codeowners_handles_are_github_usernames() -> None:
@@ -90,6 +90,64 @@ def test_env_example_documents_the_storage_and_alerting_keys() -> None:
     assert env["INFRAMIND_EVAL_SCENARIO_ID"] == ""
 
 
+def test_postgres_has_no_committed_password_and_is_loopback_only() -> None:
+    """The incident store must not be reachable from the network with a known password."""
+    import yaml
+
+    env = _env_example()
+    assert env["POSTGRES_PASSWORD"] == ""
+    assert env["INFRAMIND_GRAFANA_DB_PASSWORD"] == ""
+
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
+    postgres = services["postgres"]
+    assert postgres["ports"] == ["127.0.0.1:5432:5432"]
+    assert postgres["environment"]["POSTGRES_PASSWORD"].startswith("${POSTGRES_PASSWORD:?")
+    urls = [
+        s["environment"]["POSTGRES_URL"]
+        for s in services.values()
+        if "POSTGRES_URL" in s.get("environment", {})
+    ]
+    assert urls
+    assert all("${POSTGRES_PASSWORD:?" in url for url in urls)
+
+    values = yaml.safe_load(
+        (ROOT / "testbed" / "helm-values" / "kube-prometheus-stack.yaml").read_text()
+    )
+    source = next(
+        d
+        for d in values["grafana"]["additionalDataSources"]
+        if d.get("uid") == "inframind-postgres"
+    )
+    assert source["user"] == "inframind_grafana"
+    assert source["secureJsonData"]["password"] == "GRAFANA_DB_PASSWORD"
+
+
+def test_api_has_no_committed_secret_and_is_not_open_to_the_network() -> None:
+    """The webhook secret is generated per machine; the port is loopback + the kind gateway."""
+    import yaml
+
+    assert _env_example()["INFRAMIND_API_USERS"] == ""
+    api = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["api"]
+    assert api["ports"] == [
+        "127.0.0.1:8080:8080",
+        "${INFRAMIND_KIND_GATEWAY:-127.0.0.1}:8080:8080",
+    ]
+    for key in ("INFRAMIND_ALERT_WEBHOOK_SECRET", "INFRAMIND_API_USERS"):
+        assert api["environment"][key].startswith("${" + key + ":?"), key
+    for path in ("docker-compose.yml", "testbed/helm-values/kube-prometheus-stack.yaml"):
+        assert "dev-secret" not in (ROOT / path).read_text(), path
+
+
+def test_redis_is_loopback_only() -> None:
+    """Redis has no password, so its port must never be open to the network."""
+    import yaml
+
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
+    assert services["redis"]["ports"] == ["127.0.0.1:6379:6379"]
+    # Not on the `kind` network either: cluster workloads have no reason to reach the bus.
+    assert "networks" not in services["redis"]
+
+
 def test_env_example_documents_the_p7_evaluation_keys() -> None:
     """Every `INFRAMIND_EVAL_*` key `EvalParams` reads is present in the template.
 
@@ -129,7 +187,7 @@ def test_eval_config_fields_are_all_documented_in_standard_10() -> None:
     standard = _read("docs/standards/10-evaluation.md")
     # Every env-reachable key, minus the two that are handled outside `load_prefixed`
     # (`SEED` is merged explicitly; `SCENARIO_ID` is stamped by the live runner, not read
-    # as a param) and minus `extra`, which is the catch-all for unrecognised keys.
+    # as a param).
     explicit = {"INFRAMIND_EVAL_SEED"}
     for key in explicit:
         assert f"`{key}`" in standard, f"standard 10 should document {key}"
@@ -324,9 +382,13 @@ def test_helm_chart_ships_no_real_secret_in_secret_yaml() -> None:
     values = _chart_values()
     assert values["secretRef"]["LLM_API_KEY"] == ""
     assert values["secretRef"]["INFRAMIND_ALERT_WEBHOOK_SECRET"] == ""
-    # The template must not carry a literal non-empty secret on either branch.
-    assert 'llm-api-key: ""' in secret_tpl
-    assert "OPENAI_API_KEY" not in secret_tpl or "quote" in secret_tpl
+    assert values["secretRef"]["INFRAMIND_API_USERS"] == ""
+    assert values["secretRef"]["REDIS_URL"] == values["secretRef"]["POSTGRES_URL"] == ""
+    assert "REDIS_URL" not in values["config"] and "POSTGRES_URL" not in values["config"]
+    # envFrom: a key only works when it is named like the variable, and only from the values.
+    for key in values["secretRef"]:
+        assert f'"{key}"' in secret_tpl, key
+    assert "{{ $key }}: {{ index $.Values.secretRef $key" in secret_tpl
 
 
 def test_helm_chart_ships_four_deployments_per_d27() -> None:

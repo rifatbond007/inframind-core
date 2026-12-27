@@ -283,3 +283,38 @@ async def test_the_llm_sees_the_ranking_unchanged(store: Recorder, console: Any)
     await _pipeline(spy)(_incident(), _analysis([_candidate(), second]))
     assert seen == [["productcatalogservice", "currencyservice"]]
     assert store.calls[1][1]["provenance"]["status"] == "cache_hit"
+
+
+async def test_the_change_log_is_reseeded_from_storage_at_startup() -> None:
+    """Standard 14.8 cold path: a restarted RCA process remembers recent rollouts."""
+    from inframind.rca.change_correlation import ChangeEvent
+
+    event = ChangeEvent(
+        service="paymentservice",
+        kind="deployment_rollout",
+        resource="deploy/paymentservice",
+        occurred_at=datetime.now(UTC) - timedelta(minutes=5),
+        revision="rev-2",
+    )
+    windows: list[tuple[datetime, datetime]] = []
+
+    async def fake_list(pool: Any, *, start: datetime, end: datetime) -> list[ChangeEvent]:
+        windows.append((start, end))
+        return [event]
+
+    with patch.object(pipeline_module, "list_change_events", fake_list):
+        change_log = await pipeline_module._seeded_change_log(object())  # type: ignore[arg-type]
+
+    assert change_log.events() == [event]
+    [(start, end)] = windows
+    assert end - start == timedelta(seconds=change_log.retention_s)
+
+
+async def test_an_unreachable_store_leaves_the_change_log_empty_but_running() -> None:
+    async def failing_list(pool: Any, *, start: datetime, end: datetime) -> list[Any]:
+        raise StorageUnavailable("postgres down")
+
+    with patch.object(pipeline_module, "list_change_events", failing_list):
+        change_log = await pipeline_module._seeded_change_log(object())  # type: ignore[arg-type]
+
+    assert len(change_log) == 0

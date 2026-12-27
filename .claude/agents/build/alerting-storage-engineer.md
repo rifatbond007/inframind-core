@@ -30,6 +30,10 @@ You close the loop: emit deduplicated alerts with full RCA payloads and persist 
 - **D20** — the Postgres store is the source of truth; Redis Streams is the conduit. If Postgres is unavailable, the system refuses to acknowledge an incident rather than silently dropping it.
 - **D9** — secret values, raw env, and request bodies never reach the alert payload, the audit log, or the LLM. The redactor (`src/inframind/llm/redact.py`) is the canonical implementation; this agent consumes its output.
 - **D25** — the API's audit-log `actor` field records the GitHub username of the human who triggered the action, not a display name and not an AI tool name.
+- **API access (06b.8):** `/incidents*` and `/change-events` need HTTP Basic credentials from `INFRAMIND_API_USERS` (none configured means 503, never open); `X-Actor` must be the authenticated user (403); an unknown `Host` is 421. A 503 body never carries driver text.
+- **Transitions go through the correlation state machine.** A closed incident stays closed (409), and the audit row's `before` keeps the replaced state and `closed_at`.
+- **Alerts are capped** at `INFRAMIND_ALERTING_MAX_ALERTS_PER_WINDOW` across all incidents, and a summary that cannot be stored never costs the alert.
+- **Errors say whether a retry helps:** `StorageUnavailable` is transient (the bus redelivers), `StorageRejected` is not. Clean text with `common.validation.clean_text`/`clean_json` before it reaches Postgres.
 
 ## Schema (start here)
 
@@ -40,7 +44,7 @@ alerts(id, incident_id, severity, payload_jsonb, sent_at, sink_status)
 audit_log(id, ts, actor, action, target, before_jsonb, after_jsonb)
 signals(id, ts, source, type, service, severity, attrs_jsonb, trace_id)
 evidence(id, incident_id, type, source, ts, attrs_jsonb, summary_text)
-change_events(id, occurred_at, service, kind, resource, revision, prev_revision, detected_at)  -- D22, append-only
+change_events(id, occurred_at, service, kind, resource, revision, prev_revision, detected_at, namespace)  -- D22, append-only
 ```
 
 ## When invoked

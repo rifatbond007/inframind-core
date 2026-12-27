@@ -1,4 +1,4 @@
-"""Shared fakes for the storage unit tests.
+"""Shared fakes and fixtures for the storage unit tests.
 
 `FakePool` mimics the slice of the asyncpg surface that `storage/incidents.py` uses:
 `pool.acquire()` (an async context manager) yielding a connection with `execute`,
@@ -7,14 +7,67 @@ call is recorded so tests can assert the SQL shape and the parameter tuples.
 
 `fail_on` makes the pool raise a chosen exception on the Nth `execute`, which is how the
 transactionality tests prove that a mid-write failure surfaces as `StorageUnavailable`.
+
+`T0`, `_incident`, `FakeRow` and `_incident_row` live here rather than in
+`test_incidents.py` because two modules build the same incident and row.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
-import asyncpg
 import pytest
+
+from inframind.common.incident import Incident
+from inframind.common.signal import Severity
+
+T0 = datetime(2026, 10, 21, 12, 0, 0, tzinfo=UTC)
+
+
+def _incident(**over: object) -> Incident:
+    base: dict[str, object] = {
+        "id": "inc_001",
+        "revision": 1,
+        "state": "open",
+        "severity": Severity.WARNING,
+        "title": "checkout latency spike",
+        "fingerprint": "0123abcd",
+        "opened_at": T0,
+        "updated_at": T0,
+        "services": ["frontend"],
+        "signals": ["sig_1"],
+        "anomalies": [],
+    }
+    base.update(over)
+    return Incident(**base)  # type: ignore[arg-type]
+
+
+class FakeRow(dict):
+    """asyncpg `Record` supports `row["col"]`; a dict does too."""
+
+    def __getitem__(self, key: str):
+        return dict.__getitem__(self, key)
+
+
+def _incident_row(**over: object) -> FakeRow:
+    """A minimal `incidents` row mirroring the columns `get_incident` selects."""
+    base: dict[str, object] = dict(
+        id="inc_001",
+        revision=1,
+        state="open",
+        severity="warning",
+        title="t",
+        fingerprint="0123abcd",
+        opened_at=T0,
+        updated_at=T0,
+        closed_at=None,
+        services='["frontend"]',
+        signals='["sig_1"]',
+        anomalies="[]",
+    )
+    base.update(over)
+    return FakeRow(**base)
 
 
 class FakeConnection:
@@ -47,7 +100,6 @@ class FakeConnection:
         return self._pool.fetchval_result
 
     def transaction(self) -> FakeTransaction:
-        self._pool.transactions += 1
         return FakeTransaction(self._pool)
 
 
@@ -85,7 +137,6 @@ class FakePool:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, tuple[Any, ...]]] = []
-        self.transactions = 0
         self.transaction_entries = 0
         self.transaction_commits = 0
         self.transaction_rollbacks = 0
@@ -100,7 +151,7 @@ class FakePool:
 
     @property
     def fetch_result(self) -> list[Any]:
-        """Backwards-compat: returning the first queued result makes single-fetch tests easy."""
+        """The queue is write-only from the tests' side, but a property needs both halves."""
         return self.fetch_results[0] if self.fetch_results else []
 
     @fetch_result.setter
@@ -126,9 +177,3 @@ class FakePool:
 @pytest.fixture
 def pool() -> FakePool:
     return FakePool()
-
-
-@pytest.fixture
-def postgres_error() -> asyncpg.PostgresError:
-    """A real asyncpg error class so the `except` clauses in storage are exercised."""
-    return asyncpg.PostgresError("connection refused")

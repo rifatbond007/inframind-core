@@ -42,8 +42,6 @@ resourcesRca:
 # Every Deployment gets `envFrom: [configMapRef: inframind-config]`, so anything set under
 # `config:` below lands as an env var verbatim. See templates/configmap.yaml.
 config:
-  REDIS_URL: "redis://inframind-redis:6379/0"
-  POSTGRES_URL: "postgresql://inframind:inframind@inframind-postgres:5432/inframind"
   PROMETHEUS_URL: "http://kube-prometheus-stack-prometheus:9090"
   LOKI_URL: "http://loki:3100"
   JAEGER_URL: "http://jaeger-query:16686"
@@ -69,6 +67,17 @@ config:
 secretRef:
   LLM_API_KEY: ""
   INFRAMIND_ALERT_WEBHOOK_SECRET: ""
+  # API logins, <github_username>:<token>[,...]. Empty keeps /incidents and /change-events closed.
+  INFRAMIND_API_USERS: ""
+  # Both carry a password, so they belong here and not in `config`. Required:
+  #   redis://:<password>@<host>:6379/0
+  #   postgresql://<user>:<password>@<host>:5432/<database>
+  REDIS_URL: ""
+  POSTGRES_URL: ""
+
+# Rendering fails for a REDIS_URL without a password unless this is true. Set it only when a
+# NetworkPolicy keeps other pods away from Redis.
+allowUnauthenticatedRedis: false
 
 # Alternatively point the chart at Secrets you manage yourself and it will not create one.
 existingSecret: ""

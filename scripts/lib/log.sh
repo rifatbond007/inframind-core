@@ -1,7 +1,8 @@
 # scripts/lib/log.sh — shared logging helpers for top-level scripts/
 # Source from a script with:  source "$(dirname "$0")/../lib/log.sh"
-# Used by the D24 pre-commit hook wrappers and by future testbed bootstrap
-# helpers. Stdlib only (no third-party deps) so it works on a fresh checkout
+# Used by the testbed bring-up scripts (testbed/obs, testbed/chaos, testbed/kind,
+# testbed/smoke.sh, testbed/observe_fault.sh) and by scripts/codespace.sh.
+# Stdlib only (no third-party deps) so it works on a fresh checkout
 # before the Python venv exists.
 
 # Avoid double-sourcing.

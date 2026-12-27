@@ -369,15 +369,15 @@ def test_attach_signal_adds_an_alert_id_to_an_open_incident_only() -> None:
     assert "alert-early" not in resolved.signals and "alert-other" not in resolved.signals
 
 
-def test_a_late_anomaly_never_lowers_opened_at_or_reopens_a_closed_incident() -> None:
+def test_a_late_anomaly_never_lowers_opened_at_or_opens_a_dead_incident() -> None:
     """Review Focus 5."""
     tracker, _, _ = make(cooldown_s=120.0)
     tracker.on_anomaly(anomaly(100))
     tracker.on_anomaly(anomaly(40))  # delivered late
     [resolved] = tracker.tick(s(100 + 120))
     assert resolved.opened_at == s(100)
-    [late] = tracker.on_anomaly(anomaly(50))  # for a service whose incident already closed
-    assert late.id != resolved.id and late.revision == 1
+    # Older than the cooldown: its incident would be resolved by the same tick.
+    assert tracker.on_anomaly(anomaly(50)) == []
 
 
 def test_correlation_disabled_gives_one_incident_per_anomaly() -> None:
@@ -400,3 +400,28 @@ def test_one_sample_that_fires_two_detectors_is_listed_once() -> None:
     snaps += tracker.tick(s(400))
     assert snaps, "the tracker published no snapshot"
     assert snaps[-1].signals == ["sig-cpu", "sig-next"]
+
+
+def test_a_tick_renews_a_shared_service_once_and_keeps_it_frozen() -> None:
+    """With grouping off (one incident per anomaly) many records share a service (D4)."""
+    tracker, coordinator, detector = make(enabled=False, cooldown_s=120.0)
+    for t in (0, 10, 20):
+        tracker.on_anomaly(anomaly(t))
+    assert len(tracker.open_services) == 1
+    detector.calls.clear()
+
+    tracker.tick(s(60))
+    assert detector.calls == [("freeze", "frontend")]
+    assert coordinator.is_frozen("frontend")
+
+
+def test_a_resolving_record_keeps_a_service_another_record_renewed() -> None:
+    tracker, coordinator, detector = make(enabled=False, cooldown_s=120.0)
+    tracker.on_anomaly(anomaly(0))
+    tracker.on_anomaly(anomaly(100))
+    detector.calls.clear()
+
+    [resolved] = tracker.tick(s(125))  # the first record resolves, the second stays open
+    assert resolved.state == "resolved"
+    assert ("unfreeze", "frontend") not in detector.calls
+    assert coordinator.is_frozen("frontend")

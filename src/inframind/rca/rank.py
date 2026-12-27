@@ -29,21 +29,24 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from inframind.common.anomaly import Anomaly
+from inframind.common.logging import get_logger
 from inframind.metrics import observe_ranking
 
 from .change_correlation import ChangeEvent, change_correlation
 from .config import RCAParams
 from .evidence import (
     Candidate,
+    CandidateBundle,
     anomalies_by_service,
-    build_evidence,
     changes_by_service,
     downstream_depth,
     earliest_onset,
+    scored_candidate,
 )
 from .graph import ServiceGraph
-from .traversal import Candidate as WalkCandidate
 from .traversal import walk_toward_callees
+
+log = get_logger(__name__)
 
 
 def anomaly_severity(anomalies: Sequence[Anomaly]) -> float:
@@ -97,7 +100,7 @@ def rank_candidates(
     """
     params = params or RCAParams()
     limit = top_k if top_k is not None else params.top_k
-    opened_at, _closed_at = window
+    opened_at, _ = window
     _started = time.perf_counter()
 
     grouped_anomalies = anomalies_by_service(anomalies)
@@ -126,11 +129,13 @@ def rank_candidates(
         severity_term = anomaly_severity(service_anomalies)
         onset_term = earliest_onset(service_anomalies, opened_at)
         depth_term = downstream_depth(depth, params.max_depth)
-        change_term = change_correlation(service, window, change_events)
+        change_term = change_correlation(
+            service, window, change_events, pre_window_s=params.change_correlation_pre_window_s
+        )
 
         # Downweight by graph confidence so a cold-start (zero-confidence) topology cannot
         # dominate the ranking on structure alone (standard 13.2).
-        confidence = _graph_confidence(graph, paths[service], observed)
+        confidence = _path_confidence(graph, paths[service], observed)
 
         raw_score = (
             params.w_anomaly_severity * severity_term
@@ -140,33 +145,26 @@ def rank_candidates(
         )
         score = raw_score * (1.0 - (1.0 - confidence) * (1.0 - params.low_confidence_multiplier))
 
-        from .evidence import CandidateBundle  # local import avoids a cycle at module load
-
         bundle = CandidateBundle(
             service=service,
             depth=depth,
             anomalies=service_anomalies,
             changes=service_changes,
         )
-        evidence = build_evidence(bundle, window=window)
-
         scored.append(
-            Candidate(
-                service=service,
-                score=score,
-                depth=depth,
-                change_correlation=change_term,
-                confidence=confidence,
-                evidence=evidence,
+            scored_candidate(
+                bundle, window=window, score=score, change_term=change_term, confidence=confidence
             )
         )
 
     scored.sort(key=lambda c: (-c.score, _tiebreak_key(c.service, params.tiebreak_seed)))
     observe_ranking(time.perf_counter() - _started)
+    if len(scored) > limit:
+        log.info("rca_candidates_cut", incident_id=incident_id, ranked=len(scored), kept=limit)
     return scored[:limit]
 
 
-def _graph_confidence(
+def _path_confidence(
     graph: ServiceGraph,
     path: Sequence[str],
     observed: Mapping[str, frozenset[str]] | None = None,
@@ -206,7 +204,6 @@ def observed_call_edges(anomalies: Sequence[Anomaly]) -> dict[str, frozenset[str
 __all__ = [
     "Candidate",
     "RCAParams",
-    "WalkCandidate",
     "anomaly_severity",
     "observed_call_edges",
     "rank_candidates",

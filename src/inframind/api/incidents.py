@@ -9,25 +9,40 @@ edge.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Any
 
+import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
-from inframind.api.deps import get_actor, require_pool
+from inframind.api.deps import (
+    get_actor,
+    reject_nul,
+    require_pool,
+    require_user,
+    storage_unavailable,
+)
 from inframind.storage import (
+    IncidentDetail,
     StorageUnavailable,
+    TransitionRefused,
     get_incident,
     list_incidents,
     transition_incident,
 )
+from inframind.storage.incidents import IncidentState
 
-router = APIRouter(prefix="/incidents", tags=["incidents"])
+router = APIRouter(
+    prefix="/incidents",
+    tags=["incidents"],
+    dependencies=[Depends(require_user), Depends(reject_nul)],
+)
 
-PoolDep = Annotated[Any, Depends(require_pool)]
+PoolDep = Annotated[asyncpg.Pool, Depends(require_pool)]
 
 
-def _incident_response(detail: Any) -> dict[str, Any]:
-    """Serialise an `IncidentDetail` for JSON. `primary` is the top candidate or None."""
+def _incident_response(detail: IncidentDetail) -> dict[str, Any]:
+    """Serialise an incident detail for JSON. `primary` is the top candidate or None."""
     incident = detail.incident
     return {
         "id": incident.id,
@@ -45,7 +60,7 @@ def _incident_response(detail: Any) -> dict[str, Any]:
         "primary": detail.primary.service if detail.primary else None,
         # The LLM explanation of the ranking (D1: presentation only), or the deterministic
         # template when no LLM answer was usable; None until the first alert is sent.
-        "summary_text": getattr(detail, "summary_text", None),
+        "summary_text": detail.summary_text,
         "alerts": [
             {
                 "id": a.id,
@@ -54,7 +69,7 @@ def _incident_response(detail: Any) -> dict[str, Any]:
                 "sink_status": a.sink_status,
                 "sent_at": a.sent_at,
             }
-            for a in getattr(detail, "alerts", [])
+            for a in detail.alerts
         ],
     }
 
@@ -64,12 +79,20 @@ async def list_route(
     request: Request,
     state_filter: Annotated[str | None, Query(alias="state")] = None,
     service: Annotated[str | None, Query()] = None,
-    since: Annotated[str | None, Query()] = None,
+    since: Annotated[datetime | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     cursor: Annotated[str | None, Query()] = None,
     pool: PoolDep = None,
 ) -> dict[str, Any]:
-    """Paginated incident list. Returns `{items, next_cursor}`."""
+    """Paginated incident list. Returns `{items, next_cursor}`.
+
+    `since` is a timezone-aware ISO 8601 timestamp (422 otherwise, as on `/change-events`).
+    """
+    if since is not None and since.tzinfo is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="since must carry a timezone",
+        )
     try:
         items, next_cursor = await list_incidents(
             pool,
@@ -80,10 +103,7 @@ async def list_route(
             cursor=cursor,
         )
     except StorageUnavailable as e:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(e),
-        ) from e
+        raise storage_unavailable(e) from e
     return {
         "items": [
             {
@@ -108,10 +128,36 @@ async def detail_route(incident_id: str, pool: PoolDep = None) -> dict[str, Any]
     try:
         detail = await get_incident(pool, incident_id)
     except StorageUnavailable as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
+        raise storage_unavailable(e) from e
     if detail is None:
         raise HTTPException(status_code=404, detail=f"incident {incident_id!r} not found")
     return _incident_response(detail)
+
+
+async def _transition(
+    pool: asyncpg.Pool,
+    incident_id: str,
+    *,
+    new_state: IncidentState,
+    actor: str,
+    audit_action: str,
+) -> dict[str, Any]:
+    """Move an incident to `new_state` and audit it; 404 when the id is unknown, 409 when closed.
+
+    The 503 is the D20 "refuse, don't silently drop" contract at the HTTP edge: a storage
+    failure never becomes a fake 200.
+    """
+    try:
+        ok = await transition_incident(
+            pool, incident_id, new_state=new_state, actor=actor, audit_action=audit_action
+        )
+    except TransitionRefused as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except StorageUnavailable as e:
+        raise storage_unavailable(e) from e
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"incident {incident_id!r} not found")
+    return {"id": incident_id, "state": new_state}
 
 
 @router.post("/{incident_id}/ack")
@@ -120,16 +166,10 @@ async def ack_route(
     actor: Annotated[str, Depends(get_actor)],
     pool: PoolDep = None,
 ) -> dict[str, Any]:
-    """Mark an incident acknowledged. `X-Actor` must be a GitHub username (D25)."""
-    try:
-        ok = await transition_incident(
-            pool, incident_id, new_state="acknowledged", actor=actor, audit_action="ack"
-        )
-    except StorageUnavailable as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
-    if not ok:
-        raise HTTPException(status_code=404, detail=f"incident {incident_id!r} not found")
-    return {"id": incident_id, "state": "acknowledged"}
+    """Mark an incident acknowledged. `X-Actor` must be the authenticated user (D25)."""
+    return await _transition(
+        pool, incident_id, new_state="acknowledged", actor=actor, audit_action="ack"
+    )
 
 
 @router.post("/{incident_id}/resolve")
@@ -138,16 +178,10 @@ async def resolve_route(
     actor: Annotated[str, Depends(get_actor)],
     pool: PoolDep = None,
 ) -> dict[str, Any]:
-    """Mark an incident resolved. `X-Actor` must be a GitHub username (D25)."""
-    try:
-        ok = await transition_incident(
-            pool, incident_id, new_state="resolved", actor=actor, audit_action="resolve"
-        )
-    except StorageUnavailable as e:
-        raise HTTPException(status_code=503, detail=str(e)) from e
-    if not ok:
-        raise HTTPException(status_code=404, detail=f"incident {incident_id!r} not found")
-    return {"id": incident_id, "state": "resolved"}
+    """Mark an incident resolved. `X-Actor` must be the authenticated user (D25)."""
+    return await _transition(
+        pool, incident_id, new_state="resolved", actor=actor, audit_action="resolve"
+    )
 
 
 __all__ = ["router"]

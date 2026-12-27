@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -42,12 +43,19 @@ from inframind.rca.change_correlation import ChangeEvent
 T0 = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
 
 
+@functools.cache
+def _specs_by_id() -> dict[str, ScenarioSpec]:
+    """Every committed scenario, keyed by id. Parsing 20 YAML files per call was most of this
+    module's runtime; `ScenarioSpec` is frozen, so the index is safe to share."""
+    return {spec.scenario_id: spec for spec in load_set("dev") + load_set("test")}
+
+
 def _spec(scenario_id: str) -> ScenarioSpec:
     """A committed scenario by id (dev or test)."""
-    for spec in load_set("dev") + load_set("test"):
-        if spec.scenario_id == scenario_id:
-            return spec
-    raise KeyError(scenario_id)
+    try:
+        return _specs_by_id()[scenario_id]
+    except KeyError:
+        raise KeyError(scenario_id) from None
 
 
 #: Status of a real PodChaos on this kind cluster, captured 2026-11-16 (pod-failure probe).
@@ -853,15 +861,20 @@ def test_fetch_changes_from_api_reads_the_route(monkeypatch: pytest.MonkeyPatch)
 
     seen: dict[str, Any] = {}
 
-    def fake_get(url: str, *, params: dict[str, str], timeout: float) -> httpx.Response:
-        seen.update(url=url, params=params)
+    def fake_get(
+        url: str, *, params: dict[str, str], timeout: float, auth: tuple[str, str] | None
+    ) -> httpx.Response:
+        seen.update(url=url, params=params, auth=auth)
         body = {"items": [_rollout(T0).model_dump(mode="json")]}
         return httpx.Response(200, json=body, request=httpx.Request("GET", url))
 
     monkeypatch.setattr(httpx, "get", fake_get)
-    events = fetch_changes_from_api("http://api:8080/")(T0, T0 + timedelta(minutes=1))
+    events = fetch_changes_from_api("http://api:8080/", ("rifatbond007", "tok"))(
+        T0, T0 + timedelta(minutes=1)
+    )
     assert events == [_rollout(T0)]
     assert seen["url"] == "http://api:8080/change-events"
+    assert seen["auth"] == ("rifatbond007", "tok")
     assert seen["params"]["start"] == T0.isoformat()
 
 

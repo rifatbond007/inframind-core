@@ -10,6 +10,7 @@ Built:
 * ``GET /incidents/{id}`` — full incident with ranked candidates and evidence (P6).
 * ``POST /incidents/{id}/ack`` — transition with D25 `X-Actor` (P6).
 * ``POST /incidents/{id}/resolve`` — transition with D25 `X-Actor` (P6).
+* ``GET /change-events`` — the stored K8s change events (D22), which live recording reads.
 
 DAG: the API is the only module allowed to import FastAPI. State transitions require
 the `X-Actor` header to be a GitHub username (D25 — AI tool names are rejected at the

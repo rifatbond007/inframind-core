@@ -131,6 +131,9 @@ CREATE TABLE IF NOT EXISTS change_events (
     detected_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Added after the first release of the table, so existing databases get it here too.
+ALTER TABLE change_events ADD COLUMN IF NOT EXISTS namespace TEXT;
+
 CREATE INDEX IF NOT EXISTS change_events_service_time_idx
     ON change_events (service, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS change_events_time_idx ON change_events (occurred_at);

@@ -1,9 +1,9 @@
 # CODEOWNERS — every PR touching a path notifies the listed reviewers.
 # GitHub will auto-request review from the owners listed below.
-# Handles are the GitHub usernames from D25 (user.name == email local part).
+# Handles must be real GitHub accounts with write access, or GitHub ignores the line.
 
 # Default: any change notifies everyone.
-/* @rifatbond007 @moneem-07 @promerayhan
+/* @rifatbond007 @Moneemabdullah @rayho30
 
 # Testbed + deploy (Rifat)
 /testbed/        @rifatbond007
@@ -13,16 +13,16 @@
 /Dockerfile      @rifatbond007
 
 # Ingestion, detection, correlation (Moneem)
-/src/inframind/ingestion/   @moneem-07
-/src/inframind/detection/   @moneem-07
-/src/inframind/correlation/ @moneem-07
-/tests/                     @moneem-07
+/src/inframind/ingestion/   @Moneemabdullah
+/src/inframind/detection/   @Moneemabdullah
+/src/inframind/correlation/ @Moneemabdullah
+/tests/                     @Moneemabdullah
 
 # LLM explainer (Rifat, from P5b onward)
 /src/inframind/llm/       @rifatbond007
 
 # RCA (Prome)
-/src/inframind/rca/       @promerayhan
+/src/inframind/rca/       @rayho30
 
 # Alerting, storage, api (Rifat on dev-rifat from P6 onward; Prome on paper)
 /src/inframind/alerting/  @rifatbond007
@@ -34,7 +34,7 @@
 /evaluation/               @rifatbond007
 
 # Docs + paper — all three
-/docs/        @rifatbond007 @moneem-07 @promerayhan
-/paper/       @rifatbond007 @moneem-07 @promerayhan
-/CLAUDE.md    @rifatbond007 @moneem-07 @promerayhan
-/README.md    @rifatbond007 @moneem-07 @promerayhan
+/docs/        @rifatbond007 @Moneemabdullah @rayho30
+/paper/       @rifatbond007 @Moneemabdullah @rayho30
+/CLAUDE.md    @rifatbond007 @Moneemabdullah @rayho30
+/README.md    @rifatbond007 @Moneemabdullah @rayho30

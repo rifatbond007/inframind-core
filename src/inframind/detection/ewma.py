@@ -11,12 +11,19 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
 
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal
 
-from .base import CounterDeltas, FrozenServices, LastSeen, effective_std, metric_point
+from .base import (
+    CounterDeltas,
+    FreezeMixin,
+    FrozenServices,
+    LastSeen,
+    Tracked,
+    effective_std,
+    metric_sample,
+)
 from .config import EwmaParams, profile_for
 
 
@@ -27,36 +34,27 @@ class _Series:
     n: int = 0
 
 
-class EwmaDetector:
+class EwmaDetector(FreezeMixin):
     """Per-service EWMA residual detector on Prometheus metric samples."""
 
     name = "ewma"
 
     def __init__(self, params: EwmaParams | None = None) -> None:
         self._params = params or EwmaParams()
-        self._series: dict[tuple[str, str], _Series] = {}
+        self._series: Tracked[tuple[str, str], _Series] = Tracked()
         self._frozen = FrozenServices()
         self._seen = LastSeen()
         self._counters = CounterDeltas()
 
     def update(self, signal: Signal) -> Anomaly | None:
         """Score one signal; learn from it unless its service is frozen."""
-        point = metric_point(signal)
-        if point is None:
+        sample = metric_sample(signal, self._seen, self._counters)
+        if sample is None:
             return None
-        metric, value = point
-        key = (signal.service, metric)
-        if not self._seen.is_new(key, signal.ts):
-            return None
-        profile = profile_for(metric)
-        if profile.counter:
-            delta = self._counters.delta(key, value)
-            if delta is None:
-                return None
-            value = delta
+        key, metric, value = sample
         state = self._series.get(key)
         if state is None:
-            self._series[key] = _Series(mean=value, var=0.0, n=1)
+            self._series.set(key, _Series(mean=value, var=0.0, n=1))
             return None
         anomaly = self._score(signal, metric, value, state)
         if not self._frozen.is_frozen(signal.service):
@@ -93,15 +91,3 @@ class EwmaDetector:
                 "frozen": self._frozen.is_frozen(signal.service),
             },
         )
-
-    def freeze(self, service: str, ts: datetime) -> None:
-        """Stop learning `service`'s baseline; scoring continues."""
-        self._frozen.freeze(service)
-
-    def unfreeze(self, service: str) -> None:
-        """Resume learning `service`'s baseline."""
-        self._frozen.unfreeze(service)
-
-    def is_frozen(self, service: str) -> bool:
-        """Return whether `service`'s baseline is frozen."""
-        return self._frozen.is_frozen(service)

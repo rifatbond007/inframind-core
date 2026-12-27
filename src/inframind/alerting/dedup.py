@@ -14,6 +14,7 @@ consecutive rank outputs from the same incident flooding the channel.
 from __future__ import annotations
 
 import time
+from collections import deque
 from collections.abc import Callable
 
 from inframind.common.logging import get_logger
@@ -30,9 +31,12 @@ class DedupTracker:
         self,
         *,
         window_s: float,
+        max_per_window: int | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
-        """`clock` is injectable for tests; production callers leave it None."""
+        """`max_per_window` caps alerts across incidents; `clock` is injectable for tests."""
+        self._max_per_window = max_per_window
+        self._recent: deque[float] = deque()
         self._window_s = window_s
         self._last_sent: dict[str, tuple[float, str]] = {}
         self._clock: Callable[[], float] = clock or time.monotonic
@@ -40,6 +44,11 @@ class DedupTracker:
     def should_alert(self, incident_id: str, severity: str) -> bool:
         """Return True iff an alert should fire now for `incident_id`."""
         now = self._clock()
+        while self._recent and now - self._recent[0] >= self._window_s:
+            self._recent.popleft()
+        if self._max_per_window is not None and len(self._recent) >= self._max_per_window:
+            logger.warning("alert_rate_limited", incident_id=incident_id, severity=severity)
+            return False
         entry = self._last_sent.get(incident_id)
         if entry is None:
             return True
@@ -50,7 +59,9 @@ class DedupTracker:
 
     def record(self, incident_id: str, severity: str) -> None:
         """Mark that we just sent an alert for `incident_id` at `severity`."""
-        self._last_sent[incident_id] = (self._clock(), severity)
+        now = self._clock()
+        self._last_sent[incident_id] = (now, severity)
+        self._recent.append(now)
 
     def forget(self, incident_id: str) -> None:
         """Drop state for `incident_id` (e.g. the incident was resolved)."""

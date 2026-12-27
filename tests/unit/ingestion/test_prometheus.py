@@ -214,3 +214,23 @@ async def test_cursor_entries_for_vanished_pods_are_pruned() -> None:
     prom.answers["q_cpu"] = prom_ok([row("cartservice-6c8f9d7b5-qwrtz", [[T0 + 300, "0.5"]])])
     await collector.poll_once()
     assert [pod for _, pod in collector._cursor] == ["cartservice-6c8f9d7b5-qwrtz"]
+
+
+async def test_a_bus_outage_loses_nothing_because_the_cursor_is_not_advanced() -> None:
+    class Flaky(FakeAsyncRedis):
+        down = True
+
+        async def xadd(self, *args: Any, **kwargs: Any) -> Any:
+            from redis import exceptions
+
+            if self.down:
+                raise exceptions.ConnectionError("down")
+            return await super().xadd(*args, **kwargs)
+
+    redis = Flaky()
+    collector = make_collector(FakeProm({"q_cpu": prom_ok([row()]), "q_mem": prom_ok([])}), redis)
+    assert await collector.poll_once() == 0
+    redis.down = False
+    assert await collector.poll_once() == 1
+    assert await collector.poll_once() == 0
+    assert len(await stream_signals(redis)) == 1

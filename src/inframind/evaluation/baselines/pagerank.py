@@ -19,8 +19,6 @@ from inframind.common.anomaly import Anomaly
 from inframind.rca.config import RCAParams
 from inframind.rca.rank_pagerank import rank_pagerank
 
-from .base import BaselineInput, _validate_nonempty
-
 PAGERANK_METHOD = "pagerank"
 
 
@@ -49,17 +47,4 @@ def rank_from_pagerank(
     return [c.service for c in candidates]
 
 
-def rank(input: BaselineInput, **kwargs: Any) -> list[str]:
-    """Rank services via the P5 PageRank, when `input` carries the extra fields it needs."""
-    _validate_nonempty(input.services)
-    # The pagerank adapter needs real `Anomaly` objects, which `BaselineInput` doesn't carry.
-    # The runner constructs them and passes them through kwargs when calling this path.
-    ranked = kwargs.get("pagerank_services")
-    if ranked is None:
-        # Without the extra fields we cannot run PageRank; fall back to a plain
-        # alphabetical order so the caller still gets a ranking.
-        return sorted(input.services)
-    return list(ranked)
-
-
-__all__ = ["PAGERANK_METHOD", "rank", "rank_from_pagerank"]
+__all__ = ["PAGERANK_METHOD", "rank_from_pagerank"]

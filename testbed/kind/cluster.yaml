@@ -54,27 +54,36 @@ nodes:
         propagation: None
     # D4: observability port maps. The slice 3 chart values will set
     # `service.type=NodePort` + `service.nodePort=<N>` to these values.
+    # Loopback only: kind's default is 0.0.0.0 and most of these have no login. The compose
+    # collectors use the node's own address on the `kind` docker network instead.
     extraPortMappings:
       - containerPort: 30090  # Prometheus
         hostPort: 30090
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 30300  # Grafana
         hostPort: 30300
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 30093  # Alertmanager
         hostPort: 30093
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 30100  # Loki (distributor/gateway)
         hostPort: 30100
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 30686  # Jaeger query UI
         hostPort: 30686
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 30317  # Jaeger OTLP gRPC (D1)
         hostPort: 30317
+        listenAddress: "127.0.0.1"
         protocol: TCP
       - containerPort: 30318  # Jaeger OTLP HTTP (D1)
         hostPort: 30318
+        listenAddress: "127.0.0.1"
         protocol: TCP
 
   # --- worker ---

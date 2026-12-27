@@ -86,8 +86,9 @@ alertmanager:
   # P3: forward every alert to the InfraMind API running on the dev host. KIND_HOST_GATEWAY is a
   # placeholder that `testbed/obs/install.sh` replaces with the gateway of the `kind` docker
   # network (`docker network inspect kind`); kind pods cannot reach the host as `localhost`, and
-  # the gateway differs between Docker Engine and Docker Desktop, so it is never hard-coded. The bearer token is a dev-only placeholder that must match the
-  # API's INFRAMIND_ALERT_WEBHOOK_SECRET; real deployments take it from a Secret (P8).
+  # the gateway differs between Docker Engine and Docker Desktop, so it is never hard-coded.
+  # ALERT_WEBHOOK_SECRET is a placeholder too: install.sh fills in the value of
+  # INFRAMIND_ALERT_WEBHOOK_SECRET from .env, which the API reads as well.
   # Setting `config` replaces the chart default, so the default inhibit rules are repeated here.
   config:
     global:
@@ -117,7 +118,7 @@ alertmanager:
             http_config:
               authorization:
                 type: Bearer
-                credentials: dev-secret
+                credentials: ALERT_WEBHOOK_SECRET
   alertmanagerSpec:
     replicas: 1
     resources:
@@ -136,10 +137,9 @@ alertmanager:
 # --- Grafana ---
 grafana:
   enabled: true
-  # Default admin / password is admin / prom-operator; the dev box is
-  # local-only so this is fine. The standard 09 §9.6 "no real secrets"
-  # rule still applies — don't ship a production password here.
-  adminPassword: prom-operator
+  # Placeholder: testbed/obs/install.sh puts in this machine's random password
+  # (INFRAMIND_GRAFANA_ADMIN_PASSWORD in .env). The user is `admin`.
+  adminPassword: GRAFANA_ADMIN_PASSWORD
   # The chart's ~27 default dashboards (Kubernetes / *, Node Exporter / *,
   # etcd, CoreDNS, ...) are not used by InfraMind and bury the one that is.
   # Only testbed/obs/dashboards/ (loaded by install.sh) is shown. Set to
@@ -188,16 +188,16 @@ grafana:
       url: http://jaeger-query:16686
       access: proxy
     # InfraMind's own output (incidents, RCA candidates, evidence, alerts,
-    # change events) lives in the compose Postgres (D20), published on the
-    # host's :5432 and reached from kind via KIND_HOST_GATEWAY, the same
-    # route Prometheus uses to scrape the compose processes. The credentials
-    # are the compose dev-only defaults, never a real secret (standard 09).
+    # change events) lives in the compose Postgres (D20). That container joins the
+    # `kind` docker network, so Grafana reaches it by container name and the
+    # database is published on the host's loopback only. The login is a
+    # SELECT-only role; install.sh fills in GRAFANA_DB_PASSWORD from .env.
     # The "InfraMind / Incidents" dashboard reads it by this uid.
     - name: InfraMind Postgres
       uid: inframind-postgres
       type: postgres
-      url: KIND_HOST_GATEWAY:5432
-      user: inframind
+      url: inframind-postgres:5432
+      user: inframind_grafana
       access: proxy
       jsonData:
         database: inframind
@@ -205,7 +205,7 @@ grafana:
         postgresVersion: 1600
         timescaledb: false
       secureJsonData:
-        password: inframind
+        password: GRAFANA_DB_PASSWORD
 
 # --- node-exporter, kube-state-metrics, etc. (chart defaults are fine) ---
 nodeExporter:

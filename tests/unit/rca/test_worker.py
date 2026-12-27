@@ -215,3 +215,48 @@ async def test_a_failing_hook_propagates_so_the_bus_redelivers(warm_graph: Servi
 async def test_without_a_hook_the_worker_only_ranks(warm_graph: ServiceGraph) -> None:
     worker = RCAWorker(MagicMock(), warm_graph)
     await worker.handle_incident(_incident(_fault_anomalies()))  # no hook, no error
+
+
+async def test_a_graph_update_on_the_stream_twice_is_folded_once(params) -> None:
+    """A collector re-publishing after a crash puts the same edge sample on the stream twice;
+    the consumer's `caller|callee|observed_at` identity must make the second a no-op (D21)."""
+    from fakeredis import FakeAsyncRedis
+
+    from inframind.common.bus import publish_graph_update
+
+    redis = FakeAsyncRedis()
+    graph = ServiceGraph(params=params)
+    worker = RCAWorker(redis, graph, params=params, block_ms=1)
+    await worker.ensure_groups()
+    update = GraphUpdate(caller="frontend", callee="cartservice", latency_ms=20.0, observed_at=T0)
+    await publish_graph_update(redis, update)
+    await publish_graph_update(redis, update)
+
+    assert await worker.poll_graph_once() == 1
+    later = update.model_copy(update={"observed_at": T0 + timedelta(seconds=1)})
+    await publish_graph_update(redis, later)
+    assert await worker.poll_graph_once() == 1
+    assert not graph.is_walkable("frontend", "cartservice")  # 2 distinct samples < 3
+
+
+def test_an_injected_change_event_becomes_change_evidence(warm_graph: ServiceGraph) -> None:
+    """D22: a rollout of the root-cause service shortly before the incident is evidence."""
+    from inframind.rca.change_correlation import ChangeEvent
+
+    change = ChangeEvent(
+        service="paymentservice",
+        kind="deployment_rollout",
+        resource="deploy/paymentservice",
+        occurred_at=T0 - timedelta(minutes=5),
+        revision="rev-2",
+    )
+    worker = RCAWorker(MagicMock(), warm_graph, change_events=[change])
+    analysis = worker.analyse(_incident(_fault_anomalies()))
+
+    by_service = {c.service: c for c in analysis.candidates}
+    payment = by_service["paymentservice"]
+    assert payment.change_correlation > 0
+    [evidence] = [e for e in payment.evidence if e.kind == "change"]
+    assert evidence.ref == "deploy/paymentservice"
+    assert evidence.summary.startswith("deployment_rollout on deploy/paymentservice at ")
+    assert all(c.change_correlation == 0 for c in analysis.candidates if c is not payment)

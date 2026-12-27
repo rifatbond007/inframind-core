@@ -19,6 +19,9 @@ You turn a ranked list of RCA candidates + evidence bundle into a human-readable
 - D1: **The LLM never picks the root cause.** It only writes the natural-language summary. If a prompt encourages the LLM to choose a different service than the deterministic ranker, that is a bug.
 - D9: Redact secrets / PII **before** sending. Support a local-LLM (Ollama) fallback that works without an API key.
 - Validator: every claim in the output must cite a real evidence ID from the bundle. Reject (and retry once with a "your previous response cited evidence ID X that is not in the bundle" hint) on validator failure.
+- **Content rules (standard 07.4):** a reply is also rejected when it has no claims although there is evidence, when `summary_text` does not name the top-ranked service (D1), or when it contains links or markup. Lengths are capped in `llm/types.py`.
+- **The provider can neither block nor starve the pipeline:** `INFRAMIND_LLM_DEADLINE_S` bounds one explanation and `INFRAMIND_LLM_MAX_CALLS_PER_HOUR` all of them; past either, the summary is the template (`main.py`).
+- Pod names in a pod-replacement line and `secret/`, `cm/`, `hpa/` object names are hashed before sending. Redaction patterns must be linear-time: they run on the event loop.
 
 ## Components
 

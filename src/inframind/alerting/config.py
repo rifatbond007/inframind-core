@@ -1,6 +1,6 @@
 """Alerting tunables and their `INFRAMIND_ALERTING_<PARAM>` overrides.
 
-Three knobs:
+The knobs:
 
 * `dedup_window_s` — how long a single alert stays "fresh" for an open incident. After
   the window the dedup tracker forgets the incident and a new alert can fire. The default
@@ -10,7 +10,11 @@ Three knobs:
   and for the paper's tracing screenshots. Off in prod; on by default in dev so the
   human can watch the system work without a webhook target.
 * `webhook_url` / `webhook_timeout_s` — the webhook sink is optional. Empty URL means
-  "skipped" and the router never tries to POST.
+  "skipped" and the router never tries to POST. The URL usually carries a token: treat it
+  as a secret.
+* `max_alerts_per_window` — alerts across *all* incidents per `dedup_window_s`. A flood of
+  incidents would otherwise be a flood of pages and LLM calls; one held back is sent with
+  the incident's next revision once there is room.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ class AlertingParams:
     console_enabled: bool = True
     webhook_url: str = ""
     webhook_timeout_s: float = 5.0
+    max_alerts_per_window: int = 30
 
 
 def load_alerting_params(env: Mapping[str, str] | None = None) -> AlertingParams:

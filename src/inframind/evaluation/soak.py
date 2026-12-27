@@ -29,7 +29,13 @@ from inframind.common.signal import Source
 from inframind.common.time import utcnow
 from inframind.correlation.config import CorrelationParams
 
-from .runner.replay import detect_incidents, make_run_id, replay_signals, signals_file
+from .runner.replay import (
+    META_JSON,
+    detect_incidents,
+    make_run_id,
+    replay_signals,
+    signals_file,
+)
 from .schema import FixtureMeta, ScenarioSpec
 
 #: The method name soak rows and runs are reported under.
@@ -81,7 +87,7 @@ def score_soak(
     Raises:
         ValueError: the fixture has no `meta.json` (its window would be unknown).
     """
-    meta_path = fixture_dir / "meta.json"
+    meta_path = fixture_dir / META_JSON
     if not meta_path.exists():
         raise ValueError(f"{fixture_dir}: a soak fixture needs meta.json for its window")
     meta = FixtureMeta.from_json(meta_path)

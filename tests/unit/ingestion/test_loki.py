@@ -309,3 +309,27 @@ def test_a_secret_straddling_the_truncation_boundary_is_still_redacted() -> None
     assert sig is not None
     assert "hunter2" not in sig.model_dump_json()
     assert len(sig.attrs["message"]) <= 500
+
+
+class _FlakyRedis(FakeAsyncRedis):
+    """A bus whose XADD fails until `down` is cleared."""
+
+    down = True
+
+    async def xadd(self, *args: Any, **kwargs: Any) -> Any:
+        from redis import exceptions
+
+        if self.down:
+            raise exceptions.ConnectionError("down")
+        return await super().xadd(*args, **kwargs)
+
+
+async def test_a_bus_outage_loses_nothing_because_the_line_is_retried() -> None:
+    redis = _FlakyRedis()
+    loki = FakeLoki(loki_ok((LABELS, [(NOW_NS - 1, ERR)])))
+    collector = make(loki, redis)
+    assert await collector.poll_once() == 0
+    redis.down = False
+    assert await collector.poll_once() == 1
+    assert await collector.poll_once() == 0
+    assert len(await stream_signals(redis)) == 1

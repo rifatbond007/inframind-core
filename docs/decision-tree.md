@@ -26,9 +26,10 @@ a change to the system's output.
 
 ## D2. Dependency graph orientation and RCA walk direction
 
-The service dependency graph is a NetworkX `DiGraph` with edges **caller → callee**. Failures
-propagate **callee → caller**. RCA starts at the symptom service and walks **toward its callees**
-(deeper into the graph). Do not use “upstream” without stating which direction you mean.
+The service dependency graph is a native directed graph (`ServiceGraph` in `rca/graph.py`, D21)
+with edges **caller → callee**. Failures propagate **callee → caller**. RCA starts at the symptom
+service and walks **toward its callees** (deeper into the graph). Do not use “upstream” without
+stating which direction you mean.
 
 **Trigger to revisit:** if trace topology cannot be inferred reliably, document the fallback in
 the change log and get supervisor sign-off.
@@ -182,17 +183,19 @@ the system refuses to acknowledge an incident rather than silently dropping it.
 ## D21. The service graph is a `ServiceGraph` primitive owned by the RCA worker
 
 The service dependency graph is a single, pinned primitive called `ServiceGraph`. Its shape
-is a `networkx.DiGraph` with edges `caller -> callee` (D2). The **authoritative live copy**
-lives in-memory in the **RCA worker** (`src/inframind/rca/graph.py`); it is the only
-consumer on the request path. The cold-start seed is `RCA_GRAPH_PATH` (default
-`data/service-graph.json`). Live updates arrive from the OTel / Jaeger collector over a
-**pinned Redis stream** named `stream:graph-updates` — a new pinned key alongside
-`stream:signals` and `stream:incidents`.
+is a native directed graph — a small multi-graph with per-edge EWMA state, implemented in
+`rca/graph.py` rather than pulled in from NetworkX — with edges `caller -> callee` (D2). The
+**authoritative live copy** lives in-memory in the **RCA worker**
+(`src/inframind/rca/graph.py`); it is the only consumer on the request path. The cold-start
+seed is `RCA_GRAPH_PATH` (default `data/service-graph.json`). Live updates arrive from the
+OTel / Jaeger collector over a **pinned Redis stream** named `stream:graph-updates` — a new
+pinned key alongside `stream:signals` and `stream:incidents`.
 
 Edges are weighted by `p95_latency_ms * log(call_count)`, exponentially weighted moving
-average with α = 0.1 over the last 100 samples. An edge is added only after
-`GRAPH_MIN_OBSERVATIONS` (default 3) observations. Edges that are not re-observed within
-`2 * GRAPH_DECAY_HALF_LIFE_S` are removed. The on-disk snapshot is taken every 60 s and
+average with α = 0.1 (`INFRAMIND_RCA_EWMA_ALPHA`). An edge is added only after
+`INFRAMIND_RCA_MIN_OBSERVATIONS` (default 3) observations. `ServiceGraph.decay()` prunes an
+edge that is not re-observed within `2 * INFRAMIND_RCA_DECAY_HALF_LIFE_S`, but nothing in
+`src/` schedules it — the worker only snapshots. The on-disk snapshot is taken every 60 s and
 on `SIGTERM`. A corrupt snapshot is logged at `ERROR` and replaced by the cold-start path;
 the worker never crashes on a bad snapshot.
 
@@ -231,31 +234,34 @@ fixture (`changes.json`), and replay ranks with it (a D7-Replay extension).
 
 ## D23-Scripts. A new top-level `scripts/` directory is permitted for dev-time tooling
 
-A top-level `scripts/` directory is permitted. It holds dev-time tooling — currently the
-three pre-commit enforcement hooks (D24). The directory is **not part of the runtime**: it
-is excluded from the Docker image, the Python package, the Helm chart, and the testbed
-manifests. It is owned by the testbed-engineer (Rifat) by default; a different owner can be
-set in `CODEOWNERS`.
+A top-level `scripts/` directory is permitted. It holds dev-time tooling — today the
+remote-host helpers `codespace.sh`, `codespace.mk`, `remote.mk` and `lib/log.sh`. The three
+pre-commit enforcement hooks of D24 were to live here but **were never written**. The
+directory is **not part of the runtime**: it is excluded from the Docker image, the Python
+package, the Helm chart, and the testbed manifests. It is owned by the testbed-engineer
+(Rifat) by default; a different owner can be set in `CODEOWNERS`.
 
 **Trigger to revisit:** if a non-dev-time script ever needs to land under `scripts/` (e.g.
 a runtime installer), the directory's scope changes. That is a D-change.
 
-## D24-Hooks. Three pre-commit hooks enforce the standards
+## D24-Hooks. Three pre-commit hooks enforce the standards — **specified, not implemented**
 
-Three pre-commit hooks are required:
+Three pre-commit hooks are **required by this decision but have never been written**:
 
-- **`check_imports.py`** enforces the dependency DAG (section 1.3). Per-line
+- **`check_imports.py`** would enforce the dependency DAG (section 1.3). Per-line
   `# noqa: dag-violation` is the documented exemption, matching the existing `noqa`
-  discipline.
-- **`check_commit_message.py`** enforces the trailer ban (section 8.2.1). A Python
-  allow-list of human GitHub usernames defines who can appear in a `Co-authored-by:`
-  trailer; tooling (Cursor, Copilot, Claude, etc.) is always rejected.
-- **`check_progress.py`** enforces the PROGRESS.md row requirement (section 8.4). A
+  discipline. The DAG is enforced today by `tests/unit/test_module_dag.py`, not by a hook.
+- **`check_commit_message.py`** would enforce the trailer ban (section 8.2.1). D25 pins the
+  shape-based rule (`<username>@users.noreply.github.com` plus a denylist of AI tool names),
+  not a per-person allow-list.
+- **`check_progress.py`** would enforce the PROGRESS.md row requirement (section 8.4). A
   code-touching commit must touch `docs/PROGRESS.md` in the same commit, or the most
   recent row in `PROGRESS.md` must be dated within `PROGRESS_GRACE_DAYS` (default 7).
 
-All three run locally (first line of defense) and in CI (second line). The rollout is
-staged: each hook lands in `--simulate` mode for one week before flipping to enforce.
+None of the three exists in `scripts/`, and none is wired into `.pre-commit-config.yaml` or
+`.github/workflows/ci.yml`. When they are written, all three run locally (first line of
+defense) and in CI (second line), and the rollout is staged: each hook lands in `--simulate`
+mode for one week before flipping to enforce.
 
 **Trigger to revisit:** adding a fourth hook or weakening an existing one is a D-change.
 
@@ -273,10 +279,11 @@ the `name` field is rejected.
 The `Co-Authored-By:` trailer form is forbidden for **any** entity other
 than a verified human pair-commit by the team. AI tooling that auto-appends
 `Co-Authored-By:` trailers (Claude Code, Puku-CLI, Cursor, GitHub Copilot,
-Codex, JetBrains AI, and any name matching `*<bot>*`) is rejected. The
-`check_commit_message.py` pre-commit hook (D24) verifies both rules; its
-allow-list is a regex pattern on the `<username>@users.noreply.github.com`
-shape plus a denylist of known AI tool names, not a per-person list.
+Codex, JetBrains AI, and any name matching `*<bot>*`) is rejected. Both rules are
+enforced by review: the `check_commit_message.py` pre-commit hook (D24) that would
+verify them mechanically **has not been written**. Its rule would be a regex pattern
+on the `<username>@users.noreply.github.com` shape plus a denylist of known AI tool
+names, not a per-person list.
 
 **Why:** the audit log (`docs/PROGRESS.md` "who" column, `git log --format='%an %ae'`,
 GitHub's contributor graph) must agree on who wrote what. The `noreply` email
@@ -484,7 +491,7 @@ Format: **ID · date · decision · why · alternatives · status** (`proposed` 
 
 - **D-Setup** · 2026-10-05 · Step 0 only creates skeletons and tooling; no functional code in this phase. K8s testbed lives in `make up` (Step 1). docker-compose covers only Redis and PostgreSQL. Functional code lands phase by phase per `docs/PROGRESS.md`. · Why: verifiable scaffold without violating D3/D5 prematurely. · Alternatives: full stack in Step 0 (rejected). · Status: approved by the team; supervisor follow-up in next sync.
 
-- **D21** · 2026-10-11 · The service dependency graph is a single pinned primitive called `ServiceGraph`, owned by the RCA worker (one replica), with edges `caller -> callee`, weighted by `p95_latency_ms * log(call_count)` over the last 100 samples (α = 0.1 EWMA). Cold-start seed from `RCA_GRAPH_PATH`. Live updates from the OTel / Jaeger collector over the pinned Redis stream `stream:graph-updates`. Edges age out via `GRAPH_DECAY_HALF_LIFE_S`; an edge below `GRAPH_MIN_OBSERVATIONS` is held back. Snapshot every 60 s and on `SIGTERM`; corrupt snapshot -> cold start, never a crash. · Why: the graph is consumed by the RCA walker, the PageRank baseline, the correlation severity classifier, and the LLM evidence bundler — six call sites in total. Without a pinned primitive, every consumer invents its own, and a deviation is a silent scoring bug. The single-writer / single-reader model also satisfies the D6 reproducibility contract: same `scenario_id + seed` -> same `GraphUpdate` sequence -> same in-memory graph -> same ranking. · Alternatives: (a) rebuild the graph on every incident from raw traces — rejected for hot-path latency (1–5 ms per request). (b) Reuse `stream:signals` for graph updates — rejected because `GraphUpdate` has a different shape and a different consumer lifecycle. (c) Store the live copy in Postgres — rejected because the ranker needs O(1) edge access, not a SQL round-trip. · Status: approved by team (supervisor sign-off pending next sync). Cross-ref: `docs/standards/13-service-graph-contract.md`.
+- **D21** · 2026-10-11 · The service dependency graph is a single pinned primitive called `ServiceGraph`, owned by the RCA worker (one replica), with edges `caller -> callee`, weighted by `p95_latency_ms * log(call_count)` over the last 100 samples (α = 0.1 EWMA). Cold-start seed from `RCA_GRAPH_PATH`. Live updates from the OTel / Jaeger collector over the pinned Redis stream `stream:graph-updates`. Edges age out via `GRAPH_DECAY_HALF_LIFE_S`; an edge below `GRAPH_MIN_OBSERVATIONS` is held back. Snapshot every 60 s and on `SIGTERM`; corrupt snapshot -> cold start, never a crash. · Why: the graph is consumed by the RCA walker, the PageRank baseline, the correlation severity classifier, and the LLM evidence bundler — six call sites in total. Without a pinned primitive, every consumer invents its own, and a deviation is a silent scoring bug. The single-writer / single-reader model also satisfies the D6 reproducibility contract: same `scenario_id + seed` -> same `GraphUpdate` sequence -> same in-memory graph -> same ranking. · Alternatives: (a) rebuild the graph on every incident from raw traces — rejected for hot-path latency (1–5 ms per request). (b) Reuse `stream:signals` for graph updates — rejected because `GraphUpdate` has a different shape and a different consumer lifecycle. (c) Store the live copy in Postgres — rejected because the ranker needs O(1) edge access, not a SQL round-trip. · Status: approved by team (supervisor sign-off pending next sync). Cross-ref: `docs/standards/13-service-graph-contract.md`. · **Amended 2026-12-17:** the graph is native, not a `networkx.DiGraph` (networkx is not a dependency); the tunables are `INFRAMIND_RCA_*`, not `GRAPH_*`; `decay()` is never scheduled; and the correlation severity classifier cannot be a consumer — the DAG forbids `correlation -> rca`. See the "D2/D21/D23/D24 wording corrected" row.
 
 - **D27-InProcessAlertingLlm** · 2026-10-21 · The Helm chart ships four Deployments (`api`, `ingestion`, `detection`, `rca`), not seven. Alerting lives in `api.app.AlertRouter`; the LLM explainer lives in `rca.worker` as a synchronous `llm.explain()` call. `ingestion` is one Deployment with three collector containers. · Why: a Deployment is a failure domain, not a stage label. Neither folded stage has an independent scaling axis (D1 makes the LLM presentation-only) nor an independent failure requirement, so separate Deployments would add two pods to `kubectl get pods` whose health carries no information — the same misread the `coverage` block prevents on the numbers side. · Alternatives: (a) ship seven Deployments as `standard 11` section 11.2 literally reads — rejected as speculative scaffolding for a requirement that does not exist at `kind` scale. (b) split the LLM into a Deployment *and* make the call asynchronous — rejected because D1 makes the summary presentation-only, so an async boundary would buy nothing and cost an extra queue. (c) run the three collectors as three Deployments — rejected because they poll the same observability pods and share a failure domain. · Status: approved by team. Trigger to revisit: independent LLM autoscaling or alerting backpressure. Cross-ref: `docs/standards/11-helm-packaging.md` sections 11.2 and 11.12.
 
@@ -494,11 +501,13 @@ Format: **ID · date · decision · why · alternatives · status** (`proposed` 
 - **D30-CallErrorAttribution** · 2026-11-16 · `call_error` detector (failing client spans counted against the gRPC callee, `caller` recorded); RCA walks those observed failing calls as edges for the incident and keeps each candidate's deepest reach from any symptom. · Why: dev-01 top-1 0/5 (frontend, the symptom, every time) vs `deepest_error_span` 4/5; with D30 5/5 on the same recordings. · Alternatives: (a) collector emits a `GraphUpdate` for client spans to untraced callees — kept as a follow-up: it needs re-recording to evaluate and still leaves the depth tie; (b) a static Boutique call graph — rejected, testbed-specific knowledge in the ranker; (c) reweight the four terms — rejected, the two services tied on every term but depth. · Status: approved by the user and the supervisor 2026-12-07.
 - **D2-Chaos-runtime applied** · 2026-11-16 · `testbed/helm-values/chaos-mesh.yaml`: `chaosDaemon.runtime: containerd`, `socketPath: /run/containerd/containerd.sock`, `privileged: true` (chart default), applied with `helm upgrade` only (no demo CRs). Live probe: `container-kill` on shippingservice reached `AllInjected=True`, restart count 1 -> 2, recovered. dev-02 unblocked (7 dev + 6 test runnable); its five fault-free first recordings moved to `evaluation/fixtures/no-fault-dev-02-container-kill-refused/` (never scored). test-02 and the six Stress/NetworkChaos scenarios stay blocked until each is probed live (NetworkChaos also needs host kernel modules). The unused `/var/run/docker.sock` extraMount in `testbed/kind/cluster.yaml` goes on the next cluster re-create. · Status: approved by the user (Md. Rifat Hossain) 2026-11-16.
 
+- **D2/D21/D23/D24 wording corrected** · 2026-12-17 · D2 and D21 said the service graph is a "NetworkX `DiGraph`"; `rca/graph.py` implements it natively and `networkx` is not a dependency. D23/D24 described three `scripts/check_*.py` pre-commit hooks; none were ever written and none is wired into `.pre-commit-config.yaml` or `.github/workflows/ci.yml`. The graph tunables are `INFRAMIND_RCA_*`, not `GRAPH_*`; `ServiceGraph.decay()` is implemented but never scheduled by the worker; `seed_from_signals` is called only from tests. · Why: a documentation-drift audit found nine sites describing a library and a tooling layer that do not exist, plus env-key names no loader reads — a reader following them would install a dependency, set a key that does nothing, or expect a hook that never runs. · Alternatives: (a) leave the wording and keep it on the owner list, as the 2026-12-16 plan did — rejected because the drift is now in nine files, not one. (b) Write the three hooks — rejected as scope creep; that is a separate decision. · Status: wording only; no decision reversed, no code changed. Cross-ref: standards 06, 13, 15; `CLAUDE.md:33`; `docs/standards/README.md`.
+
 - **D22** · 2026-10-11 · `change_correlation` is the pinned algorithm for the RCA `w4` term. Source is a single in-process K8s API watch on `Deployment`, `StatefulSet`, `DaemonSet`, `ConfigMap`, `Secret`, `HorizontalPodAutoscaler` (filtered to `.spec.template`, `.data`, `.spec.replicas` respectively), scoped to `INFRAMIND_WATCH_NAMESPACES`. Captures metadata only — **no Secret values stored**. Correlation uses a 30-minute pre-window (`CHANGE_CORRELATION_PRE_WINDOW_S`) before `incident.opened_at`, with recency-weighted soft saturation, returning a float in `[0, 1]`. The `change_events` Postgres table is append-only (D20). The watcher's `Role` extends the existing read-only `Role` (section 11.5) with `secrets` `get` / `list` / `watch` only — no write verbs, no `pods/exec`. · Why: the `w4` term is named and weighted in section 6.4 but had no algorithm. Without a pinned spec, every implementation invents its own and the D6 reproducibility contract breaks at the `w4` term. The K8s API watch (not the audit log) matches the existing read-only RBAC scope with a minimal extension. · Alternatives: (a) Watch the audit log — rejected for being more privileged than needed. (b) Poll the K8s API on a timer — rejected because polling misses bursts of changes between polls. (c) Use a sidecar — rejected because it adds a new `Deployment` with its own lifecycle for a single consumer. · Status: approved by team (supervisor sign-off pending next sync). Cross-ref: `docs/standards/14-change-correlation.md`.
 
-- **D23-Scripts** · 2026-10-11 · A new top-level `scripts/` directory is permitted for dev-time tooling only. Currently holds the three pre-commit enforcement hooks (D24). Excluded from the Docker image, the Python package, the Helm chart, and the testbed manifests. Owned by testbed-engineer (Rifat) by default. · Why: the hook scripts are real Python with logic that deserves version control and a README. The alternative (inline as bash in `.pre-commit-config.yaml`) is unmaintainable past ~30 lines. Section 1.6 requires a D-number for any new top-level directory; this is the number. · Alternatives: (a) Hide the hooks under `.githooks/` — rejected because hidden dev-time tooling rots. (b) Put them under an existing dir (`tools/`, `dev/`) — rejected because they are scripts, not tools, and the names are misleading. · Status: approved by team (supervisor sign-off pending next sync). Cross-ref: `docs/standards/15-enforcement-hooks.md` section 15.3.
+- **D23-Scripts** · 2026-10-11 · A new top-level `scripts/` directory is permitted for dev-time tooling only. Currently holds the three pre-commit enforcement hooks (D24). Excluded from the Docker image, the Python package, the Helm chart, and the testbed manifests. Owned by testbed-engineer (Rifat) by default. · Why: the hook scripts are real Python with logic that deserves version control and a README. The alternative (inline as bash in `.pre-commit-config.yaml`) is unmaintainable past ~30 lines. Section 1.6 requires a D-number for any new top-level directory; this is the number. · Alternatives: (a) Hide the hooks under `.githooks/` — rejected because hidden dev-time tooling rots. (b) Put them under an existing dir (`tools/`, `dev/`) — rejected because they are scripts, not tools, and the names are misleading. · Status: approved by team (supervisor sign-off pending next sync). Cross-ref: `docs/standards/15-enforcement-hooks.md` section 15.3. · **Amended 2026-12-17:** the hooks were never written; `scripts/` holds only the D31 remote-host helpers. See the "D2/D21/D23/D24 wording corrected" row.
 
-- **D24-Hooks** · 2026-10-11 · Three pre-commit hooks are required: `check_imports.py` (enforces the dependency DAG, section 1.3), `check_commit_message.py` (enforces the trailer ban, section 8.2.1), `check_progress.py` (enforces the PROGRESS.md row requirement, section 8.4). All three run locally (first line) and in CI (second line). Rollout is `--simulate` mode for one week per hook before enforcing. Per-line `# noqa: dag-violation` is the documented DAG exemption. The `Co-authored-by:` allow-list is a Python list in `check_commit_message.py` — adding a human co-author is a PR that updates the script. `PROGRESS_GRACE_DAYS` defaults to 7. · Why: the standards have failed silently in past projects because they were enforced by reviewer discipline, not by tooling. The three rules in scope here (DAG, trailers, PROGRESS.md) are the ones that have failed. · Alternatives: (a) Enforce all at once with no rollout — rejected; rollout with `--simulate` is the proven way to surface false positives without blocking the team. (b) Use a third-party hook framework (pre-commit-hooks) — rejected; the rules are InfraMind-specific. · Status: approved by team (supervisor sign-off pending next sync). Cross-ref: `docs/standards/15-enforcement-hooks.md` sections 15.4–15.6.
+- **D24-Hooks** · 2026-10-11 · Three pre-commit hooks are required: `check_imports.py` (enforces the dependency DAG, section 1.3), `check_commit_message.py` (enforces the trailer ban, section 8.2.1), `check_progress.py` (enforces the PROGRESS.md row requirement, section 8.4). All three run locally (first line) and in CI (second line). Rollout is `--simulate` mode for one week per hook before enforcing. Per-line `# noqa: dag-violation` is the documented DAG exemption. The `Co-authored-by:` allow-list is a Python list in `check_commit_message.py` — adding a human co-author is a PR that updates the script. `PROGRESS_GRACE_DAYS` defaults to 7. · Why: the standards have failed silently in past projects because they were enforced by reviewer discipline, not by tooling. The three rules in scope here (DAG, trailers, PROGRESS.md) are the ones that have failed. · Alternatives: (a) Enforce all at once with no rollout — rejected; rollout with `--simulate` is the proven way to surface false positives without blocking the team. (b) Use a third-party hook framework (pre-commit-hooks) — rejected; the rules are InfraMind-specific. · Status: approved by team (supervisor sign-off pending next sync). Cross-ref: `docs/standards/15-enforcement-hooks.md` sections 15.4–15.6. · **Amended 2026-12-17:** none of the three hooks exists, and the `Co-authored-by:` rule is D25's shape-based one, not a per-person allow-list. See the "D2/D21/D23/D24 wording corrected" row.
 
 - **D25-Author** · 2026-10-10 · The commit `user.email` is the author's GitHub `noreply` email (`<username>@users.noreply.github.com`); the `user.name` is the local-part of that email — the GitHub username, lowercase, never a display name. The mechanical proof is `user.name == email_localpart`. The roster is not pinned: any team member's noreply email satisfies the rule, so joining or rotating the team requires no change to this file or the hook. No `Co-Authored-By:` trailer for any AI tool (Claude Code, Puku-CLI, Cursor, GitHub Copilot, Codex, JetBrains AI, and any `*<bot>*` pattern); the trailer form is reserved for the rare GitHub-UI-generated human pair-commit, whose email must also be a `<username>@users.noreply.github.com` from the team. · Why: the audit log (`docs/PROGRESS.md` "who" column, `git log --format='%an %ae'`, GitHub's contributor graph) must agree on who wrote what. The `noreply` email is the only identity GitHub proves; a display name is unstable and not attested by the email. Pinning a per-person allow-list would force a docs change every time the team rotates; a shape-based rule (email pattern + denylist of AI tool names) does not. Tool auto-trailers are audit-log noise: the author is the human, the tool's role goes in the body when it is interesting. · Alternatives: (a) Keep the display name and rely on the email — rejected because the `noreply` email attests only to the username. (b) Pin a per-person allow-list of `Co-authored-by:` local-parts — rejected because it forces a docs change on every team rotation. (c) Use GPG-signed commits — rejected for this capstone; the `user.name == email_localpart` check is sufficient. (d) Allow `Co-Authored-By:` for tools but mark them as such — rejected because the trailer is hard to filter downstream and the audit log gets noisier. · Status: approved by team (supervisor sign-off pending next sync). Cross-ref: `docs/standards/08-commit-protocol.md` section 8.2.1; `.claude/agents/quality/code-reviewer.md`.
 

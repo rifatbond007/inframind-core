@@ -10,43 +10,41 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from datetime import datetime
 
 from inframind.common.anomaly import Anomaly
 from inframind.common.signal import Severity, Signal
 
-from .base import CounterDeltas, FrozenServices, LastSeen, effective_std, metric_point
+from .base import (
+    CounterDeltas,
+    FreezeMixin,
+    FrozenServices,
+    LastSeen,
+    Tracked,
+    effective_std,
+    metric_sample,
+)
 from .config import ZScoreParams, profile_for
 
 
-class ZScoreDetector:
+class ZScoreDetector(FreezeMixin):
     """Per-service rolling Z-score on Prometheus metric samples."""
 
     name = "zscore"
 
     def __init__(self, params: ZScoreParams | None = None) -> None:
         self._params = params or ZScoreParams()
-        self._windows: dict[tuple[str, str], deque[float]] = {}
+        self._windows: Tracked[tuple[str, str], deque[float]] = Tracked()
         self._frozen = FrozenServices()
         self._seen = LastSeen()
         self._counters = CounterDeltas()
 
     def update(self, signal: Signal) -> Anomaly | None:
         """Score one signal; learn from it unless its service is frozen."""
-        point = metric_point(signal)
-        if point is None:
+        sample = metric_sample(signal, self._seen, self._counters)
+        if sample is None:
             return None
-        metric, value = point
-        key = (signal.service, metric)
-        if not self._seen.is_new(key, signal.ts):
-            return None
-        profile = profile_for(metric)
-        if profile.counter:
-            delta = self._counters.delta(key, value)
-            if delta is None:
-                return None
-            value = delta
-        window = self._windows.setdefault(key, deque(maxlen=self._params.window))
+        key, metric, value = sample
+        window = self._windows.get_or_create(key, lambda: deque(maxlen=self._params.window))
         anomaly = self._score(signal, metric, value, window)
         if not self._frozen.is_frozen(signal.service):
             window.append(value)
@@ -82,15 +80,3 @@ class ZScoreDetector:
                 "frozen": self._frozen.is_frozen(signal.service),
             },
         )
-
-    def freeze(self, service: str, ts: datetime) -> None:
-        """Stop learning `service`'s baseline; scoring continues."""
-        self._frozen.freeze(service)
-
-    def unfreeze(self, service: str) -> None:
-        """Resume learning `service`'s baseline."""
-        self._frozen.unfreeze(service)
-
-    def is_frozen(self, service: str) -> bool:
-        """Return whether `service`'s baseline is frozen."""
-        return self._frozen.is_frozen(service)

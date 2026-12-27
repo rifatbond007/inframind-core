@@ -12,7 +12,19 @@ should land as additional fields, not as untyped strings.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Annotated
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from inframind.common.validation import clean_text
+
+MAX_SUMMARY_CHARS = 4000
+MAX_CLAIM_CHARS = 1000
+MAX_CLAIMS = 50
+
+#: Text from the provider. Characters Postgres refuses are replaced: a NUL in a reply used to
+#: make the summary write fail, and the alert with it.
+ProviderText = Annotated[str, AfterValidator(clean_text)]
 
 
 class LLMClaim(BaseModel):
@@ -24,8 +36,8 @@ class LLMClaim(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    text: str = Field(min_length=1)
-    evidence_id: str = Field(min_length=1)
+    text: ProviderText = Field(min_length=1, max_length=MAX_CLAIM_CHARS)
+    evidence_id: ProviderText = Field(min_length=1, max_length=100)
 
 
 class LLMSummary(BaseModel):
@@ -37,8 +49,8 @@ class LLMSummary(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    summary_text: str = Field(min_length=1)
-    claims: list[LLMClaim] = Field(default_factory=list)
+    summary_text: ProviderText = Field(min_length=1, max_length=MAX_SUMMARY_CHARS)
+    claims: list[LLMClaim] = Field(default_factory=list, max_length=MAX_CLAIMS)
 
 
-__all__ = ["LLMClaim", "LLMSummary"]
+__all__ = ["MAX_CLAIM_CHARS", "MAX_SUMMARY_CHARS", "LLMClaim", "LLMSummary"]

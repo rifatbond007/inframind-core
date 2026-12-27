@@ -46,9 +46,9 @@ def test_render_extra_always_contains_all_eight_families() -> None:
 
 
 def test_record_signal_increments_the_signal_counter() -> None:
-    before = _counter("inframind_signals_received", {"source": "prometheus", "type": "metric"})
+    before = _counter({"source": "prometheus", "type": "metric"})
     metrics.record_signal("prometheus", "metric")
-    after = _counter("inframind_signals_received", {"source": "prometheus", "type": "metric"})
+    after = _counter({"source": "prometheus", "type": "metric"})
     assert after == before + 1
 
 
@@ -107,8 +107,8 @@ def test_start_http_server_survives_a_bad_port() -> None:
     assert metrics.start_http_server(port=-1) is None
 
 
-def _counter(metric_name: str, labels: dict[str, str]) -> float:
-    """Read the current value of a labelled counter from the private registry."""
+def _counter(labels: dict[str, str]) -> float:
+    """Read the current value of the signals counter from the private registry."""
     return metrics.SIGNALS_RECEIVED.labels(**labels)._value.get()
 
 

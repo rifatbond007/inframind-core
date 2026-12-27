@@ -20,7 +20,9 @@ both hard-code them:
 | `inframind_call_errors_total` | Counter | `caller`, `callee` | `detection.call_error.update` |
 
 The two edge metrics draw the service graph in Grafana: one series per observed `caller ->
-callee` edge (D2 direction), so their cardinality is bounded by the service count squared.
+callee` edge (D2 direction). Service names come from telemetry any sender can write, so the
+label values are capped: past `MAX_SERVICE_LABELS` services or `MAX_EDGE_LABELS` edges, new ones
+are counted under `other`.
 
 Instrumentation is deliberately thin: each increment is one `.labels(...).inc()` at the site
 that already knows the value. Nothing here queries Prometheus, nothing here stores state, and
@@ -32,6 +34,7 @@ no-op.
 from __future__ import annotations
 
 import contextlib
+import os
 from typing import Any
 
 from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
@@ -56,6 +59,34 @@ DURATION_BUCKETS: tuple[float, ...] = (
 #: The port every worker process serves `/metrics` on (standard 11 section 11.12). The api process
 #: uses 8080 and is scraped by the ServiceMonitor instead.
 WORKER_METRICS_PORT = 9100
+
+#: Distinct `service` values and `caller -> callee` pairs that get their own time series.
+MAX_SERVICE_LABELS = 200
+MAX_EDGE_LABELS = 500
+OTHER_LABEL = "other"
+
+_service_labels: set[str] = set()
+_edge_labels: set[tuple[str, str]] = set()
+
+
+def _service_label(service: str) -> str:
+    """`service`, or `other` once `MAX_SERVICE_LABELS` different services were seen."""
+    if service not in _service_labels:
+        if len(_service_labels) >= MAX_SERVICE_LABELS:
+            return OTHER_LABEL
+        _service_labels.add(service)
+    return service
+
+
+def _edge_label(caller: str, callee: str) -> tuple[str, str]:
+    """The edge, or `(other, other)` once `MAX_EDGE_LABELS` different edges were seen."""
+    edge = (caller, callee)
+    if edge not in _edge_labels:
+        if len(_edge_labels) >= MAX_EDGE_LABELS:
+            return OTHER_LABEL, OTHER_LABEL
+        _edge_labels.add(edge)
+    return edge
+
 
 #: A private registry, not the global default. Two reasons: the api process has its own
 #: hand-rolled exposition and we do not want `generate_latest()` on the default registry dragging
@@ -132,8 +163,6 @@ ALL_METRICS: tuple[Any, ...] = (
     CALL_ERRORS,
 )
 
-_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
-
 
 def render_extra() -> str:
     """Return the eight InfraMind metrics in Prometheus text exposition format.
@@ -156,11 +185,6 @@ def render_extra() -> str:
     return ""
 
 
-def content_type() -> str:
-    """The exposition content type the workers' HTTP server advertises."""
-    return _CONTENT_TYPE
-
-
 def record_signal(source: str, signal_type: str) -> None:
     """Count one signal published to the bus. Never raises."""
     with contextlib.suppress(Exception):
@@ -176,7 +200,7 @@ def record_anomaly(detector: str) -> None:
 def record_incident_opened(service: str) -> None:
     """Count one incident opened for `service`. Never raises."""
     with contextlib.suppress(Exception):
-        INCIDENTS_OPENED.labels(service=service).inc()
+        INCIDENTS_OPENED.labels(service=_service_label(service)).inc()
 
 
 def record_alert(channel: str, severity: str) -> None:
@@ -200,13 +224,18 @@ def observe_llm_call(duration_s: float) -> None:
 def observe_graph_call(caller: str, callee: str, latency_s: float) -> None:
     """Record one observed `caller -> callee` call and its latency in seconds. Never raises."""
     with contextlib.suppress(Exception):
-        GRAPH_CALL_LATENCY.labels(caller=caller, callee=callee).observe(latency_s)
+        GRAPH_CALL_LATENCY.labels(*_edge_label(caller, callee)).observe(latency_s)
 
 
 def record_call_error(caller: str, callee: str) -> None:
     """Count one failing client call from `caller` to `callee`. Never raises."""
     with contextlib.suppress(Exception):
-        CALL_ERRORS.labels(caller=caller, callee=callee).inc()
+        CALL_ERRORS.labels(*_edge_label(caller, callee)).inc()
+
+
+def start_worker_metrics() -> Any:
+    """Serve the registry on `METRICS_PORT` (default `WORKER_METRICS_PORT`) for a worker."""
+    return start_http_server(int(os.environ.get("METRICS_PORT", str(WORKER_METRICS_PORT))))
 
 
 def start_http_server(port: int = WORKER_METRICS_PORT, addr: str = "0.0.0.0") -> Any:
@@ -244,20 +273,24 @@ __all__ = [
     "ALERTS_SENT",
     "ALL_METRICS",
     "ANOMALIES_EMITTED",
+    "CALL_ERRORS",
     "DURATION_BUCKETS",
+    "GRAPH_CALL_LATENCY",
     "INCIDENTS_OPENED",
     "LLM_CALL_DURATION",
     "RCA_RANKING_DURATION",
     "REGISTRY",
     "SIGNALS_RECEIVED",
     "WORKER_METRICS_PORT",
-    "content_type",
+    "observe_graph_call",
     "observe_llm_call",
     "observe_ranking",
     "record_alert",
     "record_anomaly",
+    "record_call_error",
     "record_incident_opened",
     "record_signal",
     "render_extra",
     "start_http_server",
+    "start_worker_metrics",
 ]

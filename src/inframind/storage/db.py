@@ -29,6 +29,21 @@ class StorageUnavailable(InfraMindError):
     not as a fallback to the bus (the bus is not a store).
     """
 
+    transient = True
+
+
+class StorageRejected(StorageUnavailable):
+    """Postgres is up and refused the data itself, so repeating the write cannot succeed."""
+
+    transient = False
+
+
+def storage_error(what: str, error: Exception) -> StorageUnavailable:
+    """The typed error for a failed statement: `StorageRejected` when the data is at fault."""
+    at_fault = isinstance(error, asyncpg.DataError | asyncpg.IntegrityConstraintViolationError)
+    kind = StorageRejected if at_fault else StorageUnavailable
+    return kind(f"{what} failed: {error}")
+
 
 async def create_pool(params: StorageParams, dsn: str) -> asyncpg.Pool:
     """Open the asyncpg pool. Caller passes the resolved DSN.
@@ -71,4 +86,11 @@ async def close_pool(pool: asyncpg.Pool) -> None:
         raise StorageUnavailable(f"could not close pool cleanly: {e}") from e
 
 
-__all__ = ["StorageUnavailable", "close_pool", "create_pool", "init_schema"]
+__all__ = [
+    "StorageRejected",
+    "StorageUnavailable",
+    "close_pool",
+    "create_pool",
+    "init_schema",
+    "storage_error",
+]

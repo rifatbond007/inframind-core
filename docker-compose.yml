@@ -6,25 +6,24 @@
 #   * `deploy/helm/inframind/` — the Kubernetes path. `make up-app` installs the chart
 #     into the kind cluster next to Online Boutique and the observability stack.
 #
-# The collectors (prometheus / loki / jaeger) reach the testbed backends through
-# `host.docker.internal`, which is the cross-platform way for a containerised process to
-# reach the kind cluster's NodePorts. On Linux this needs
-# `extra_hosts: ["host.docker.internal:host-gateway"]`, wired per service below.
+# The collectors (prometheus / loki / jaeger) join kind's docker network and reach the testbed
+# backends at the node's NodePorts (`inframind-control-plane:<port>`). `host.docker.internal`
+# still names the host, for a webhook receiver or a local LLM running there.
 #
 # Usage:
+#   make credentials              # once: random passwords and secrets in .env
 #   docker compose up -d          # all six InfraMind processes + both backends
 #   make up-app                   # the Helm path instead
 #   make logs                     # tail
 
 x-common-env: &common-env
   REDIS_URL: redis://redis:6379/0
-  POSTGRES_URL: postgresql://inframind:inframind@postgres:5432/inframind
-  # The testbed's NodePorts, reached from inside a container.
-  PROMETHEUS_URL: http://host.docker.internal:30090
-  LOKI_URL: http://host.docker.internal:30100
-  JAEGER_URL: http://host.docker.internal:30686
-  # D9: a dev-only placeholder. Never a real secret, never committed.
-  INFRAMIND_ALERT_WEBHOOK_SECRET: dev-secret
+  # No default password: `make credentials` writes a random one to the gitignored .env.
+  POSTGRES_URL: "postgresql://${POSTGRES_USER:-inframind}:${POSTGRES_PASSWORD:?run 'make credentials' first}@postgres:5432/${POSTGRES_DB:-inframind}"
+  # The testbed's NodePorts on the kind node itself: the host publishes them on loopback only.
+  PROMETHEUS_URL: http://inframind-control-plane:30090
+  LOKI_URL: http://inframind-control-plane:30100
+  JAEGER_URL: http://inframind-control-plane:30686
   METRICS_PORT: "9100"
 
 x-common-build: &common-build
@@ -40,8 +39,14 @@ services:
     image: redis:7-alpine
     container_name: inframind-redis
     restart: unless-stopped
+    # Bounded, so a signal flood cannot take the host's memory. When full, keys that expire
+    # soonest go first (dedup and seen marks); the streams have no expiry, and `common/bus.py`
+    # trims the stream it writes to.
+    command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "volatile-ttl"]
     ports:
-      - "6379:6379"
+      # Loopback only: Redis has no password, and whoever reaches it can forge incidents.
+      # The services use redis:6379 on the compose network; this is for host tools and tests.
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
@@ -56,11 +61,16 @@ services:
     container_name: inframind-postgres
     restart: unless-stopped
     ports:
-      - "5432:5432"
+      # Loopback only: for host tools and the integration tests, never the network.
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-inframind}
       POSTGRES_USER: ${POSTGRES_USER:-inframind}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-inframind}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?run 'make credentials' first}"
+    # `kind`: Grafana runs in the cluster and reads this database as inframind-postgres:5432.
+    networks:
+      - default
+      - kind
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -81,8 +91,14 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "inframind.api.app"]
     ports:
-      - "8080:8080"
-    environment: *common-env
+      # Loopback for this machine, and the kind network's gateway, which is how the in-cluster
+      # Alertmanager and Prometheus reach it. `make up` writes the gateway to .env.
+      - "127.0.0.1:8080:8080"
+      - "${INFRAMIND_KIND_GATEWAY:-127.0.0.1}:8080:8080"
+    environment:
+      <<: *common-env
+      INFRAMIND_ALERT_WEBHOOK_SECRET: "${INFRAMIND_ALERT_WEBHOOK_SECRET:?run 'make credentials' first}"
+      INFRAMIND_API_USERS: "${INFRAMIND_API_USERS:?run 'make credentials' first}"
     extra_hosts: *common-extra-hosts
     depends_on:
       redis:
@@ -100,7 +116,8 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "inframind.correlation.worker"]
     ports:
-      - "9100:9100"
+      - "127.0.0.1:9100:9100"
+      - "${INFRAMIND_KIND_GATEWAY:-127.0.0.1}:9100:9100"
     environment: *common-env
     extra_hosts: *common-extra-hosts
     depends_on:
@@ -116,7 +133,8 @@ services:
     # alert router. `inframind.rca.worker` alone would rank and store nothing.
     command: ["python", "-m", "inframind.main"]
     ports:
-      - "9101:9100"
+      - "127.0.0.1:9101:9100"
+      - "${INFRAMIND_KIND_GATEWAY:-127.0.0.1}:9101:9100"
     environment:
       <<: *common-env
       # LLM explainer: an OpenAI-compatible API (Groq by default). Put LLM_API_KEY in the
@@ -158,8 +176,12 @@ services:
     container_name: inframind-ingestion-prometheus
     restart: unless-stopped
     command: ["python", "-m", "inframind.ingestion.prometheus"]
+    networks:
+      - default
+      - kind
     ports:
-      - "9102:9100"
+      - "127.0.0.1:9102:9100"
+      - "${INFRAMIND_KIND_GATEWAY:-127.0.0.1}:9102:9100"
     environment: *common-env
     extra_hosts: *common-extra-hosts
     depends_on:
@@ -172,8 +194,12 @@ services:
     container_name: inframind-ingestion-loki
     restart: unless-stopped
     command: ["python", "-m", "inframind.ingestion.loki"]
+    networks:
+      - default
+      - kind
     ports:
-      - "9103:9100"
+      - "127.0.0.1:9103:9100"
+      - "${INFRAMIND_KIND_GATEWAY:-127.0.0.1}:9103:9100"
     environment: *common-env
     extra_hosts: *common-extra-hosts
     depends_on:
@@ -186,8 +212,12 @@ services:
     container_name: inframind-ingestion-jaeger
     restart: unless-stopped
     command: ["python", "-m", "inframind.ingestion.jaeger"]
+    networks:
+      - default
+      - kind
     ports:
-      - "9104:9100"
+      - "127.0.0.1:9104:9100"
+      - "${INFRAMIND_KIND_GATEWAY:-127.0.0.1}:9104:9100"
     environment: *common-env
     extra_hosts: *common-extra-hosts
     # The Jaeger collector is the one that publishes graph updates, so it and the RCA worker
@@ -204,7 +234,8 @@ volumes:
   graph-data:
 
 networks:
-  # kind's docker network (created by `make kind`), joined by the rca container only, so
-  # its change watcher can reach the API server. `make up` creates it before compose runs.
+  # kind's docker network (created by `make kind`), joined by rca, so its change
+  # watcher can reach the API server, by the collectors, and by postgres, so the in-cluster Grafana can read it.
+  # `make up` creates it before compose runs.
   kind:
     external: true

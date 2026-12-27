@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from inframind.detection.config import load_prefixed
+from inframind.common.config import load_prefixed
 
 
 @dataclass(frozen=True)

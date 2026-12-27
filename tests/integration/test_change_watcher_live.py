@@ -21,6 +21,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from inframind.common.api_users import ENV_KEY, load_api_users
 from inframind.common.ids import new_ulid
 from inframind.common.time import utcnow
 from inframind.rca.change_correlation import ChangeEvent, change_correlation
@@ -31,6 +32,17 @@ CONTEXT = "kind-inframind"
 KUBECONFIG = Path(__file__).resolve().parents[2] / "testbed" / ".kube" / "config"
 PROBE_SERVICE = "inframind-watcher-probe"
 API = os.environ.get("INFRAMIND_API_URL", "http://localhost:8080")
+
+
+def _api_auth() -> tuple[str, str] | None:
+    """The first API user, from the environment or the `.env` that `make up` writes."""
+    env = dict(os.environ)
+    dotenv = Path(__file__).resolve().parents[2] / ".env"
+    if ENV_KEY not in env and dotenv.is_file():
+        for line in dotenv.read_text().splitlines():
+            if line.startswith(f"{ENV_KEY}="):
+                env[ENV_KEY] = line.partition("=")[2]
+    return next(iter(load_api_users(env).items()), None)
 
 
 def _kubectl(*args: str) -> subprocess.CompletedProcess[str]:
@@ -48,6 +60,7 @@ def _events(start, end) -> list[ChangeEvent]:  # type: ignore[no-untyped-def]
         f"{API}/change-events",
         params={"start": start.isoformat(), "end": end.isoformat()},
         timeout=5,
+        auth=_api_auth(),
     )
     response.raise_for_status()
     return [ChangeEvent.model_validate(e) for e in response.json()["items"]]

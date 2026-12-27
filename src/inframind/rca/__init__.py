@@ -1,14 +1,14 @@
 """RCA: deterministic root-cause ranking over the service dependency graph.
 
-Planned (Step 6) — this is InfraMind's core contribution:
+InfraMind's core contribution (P5), built:
 
-* Build a `DiGraph` with ``caller→callee`` edges (D2). Failures propagate
-  ``callee→caller``, so we start at the symptom service and walk **toward its
+* ``graph`` — the ``ServiceGraph`` with ``caller→callee`` edges (D2, D21). Failures propagate
+  ``callee→caller``, so ``traversal`` starts at the symptom service and walks **toward its
   callees** to find the root.
-* Score candidates with a transparent formula (e.g. weighted anomaly severity,
-  earliest onset, downstream depth, change correlation).
-* Alternative — Personalized PageRank weighted by anomaly score (MicroRCA-style).
-* Return the top-K ranked candidates + the evidence bundle that justifies them.
+* ``rank`` — the transparent weighted score (severity, earliest onset, depth, and the D22
+  ``change_correlation`` term ``w4``); ``rank_pagerank`` is the MicroRCA-style alternative.
+* ``evidence`` — the proof-of-cause bundle each ranked candidate carries (D15).
+* ``worker`` / ``change_watcher`` — the live RCA stage and its in-process K8s change watch.
 
 The LLM never picks the root cause. It only explains it (D1).
 """

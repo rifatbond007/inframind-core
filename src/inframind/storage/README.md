@@ -27,7 +27,8 @@ not as a retry trigger and not as a signal to fall back to the bus.
 | `config.py` | `StorageParams` (pool sizing, statement timeout, page-size ceiling) and the `POSTGRES_URL` / `INFRAMIND_EVAL_SCENARIO_ID` resolvers. |
 | `schema.py` | `INIT_SQL` — the canonical forward-only DDL. Every statement is `CREATE ... IF NOT EXISTS`, so `init_schema` is idempotent and safe on every process start. |
 | `db.py` | The asyncpg pool factory, `StorageUnavailable`, and `init_schema`. |
-| `incidents.py` | `write_incident`, `transition_incident`, `get_incident`, `list_incidents`, `record_audit`. |
+| `incidents.py` | `write_incident`, `transition_incident`, `record_summary`, `record_alerts`, `get_incident`, `list_incidents`, `record_audit`. |
+| `change_events.py` | `record_change_event`, `list_change_events` — the append-only K8s change log (D22). |
 | `audit.py` | Re-export of `record_audit` so the "audit module" is where a reader expects it. |
 
 ## Transactions
@@ -54,7 +55,7 @@ here because the testbed runs as the table owner.
 
 ## Schema
 
-Five tables: `incidents`, `candidates`, `evidence`, `alerts`, `audit_log`. See `schema.py`
+Six tables: `incidents`, `candidates`, `evidence`, `alerts`, `audit_log`, `change_events`. See `schema.py`
 for the DDL verbatim, and `docs/standards/06b-storage-and-alerting.md` for the rationale
 behind each column and index.
 

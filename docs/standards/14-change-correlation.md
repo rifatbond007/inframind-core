@@ -54,6 +54,11 @@ A single consumer: the **`inframind-change-watcher`** (a small component that li
 | Watch timeout | 5 minutes (then resume) | `K8S_WATCH_TIMEOUT_S` |
 | Retry backoff | exponential, 1s -> 60s | n/a (internal) |
 
+Object contents are written by whoever can create objects in a watched namespace, so the LIST is
+paged with a byte limit, a watch line has a size limit, a notification that cannot be decoded is
+skipped, and no error ends a watch for good. After an error or a 410 the watcher lists again and
+reports every object whose state differs from the one it held, so a gap loses no change.
+
 ### Why the K8s API and not the audit log
 
 The audit log is verbose (every API call, including reads) and requires read access to `events` resources cluster-wide, which is more privileged than needed. The K8s API watch on the specific resource types is sufficient, scoped, and matches the existing read-only RBAC scope from section 11.5 (extended in section 14.6 to include `secrets`).
@@ -85,7 +90,8 @@ CREATE TABLE change_events (
     resource      TEXT NOT NULL,                  -- 'deploy/frontend', 'cm/checkout-config', 'secret/db-credentials', etc.
     revision      TEXT,                           -- Deployment revision, ConfigMap resourceVersion, etc.
     prev_revision TEXT,                           -- for diff
-    detected_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+    detected_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    namespace     TEXT                            -- NULL for rows older than the column; part of the dedup key
 );
 CREATE INDEX change_events_service_time_idx
     ON change_events (service, occurred_at DESC);

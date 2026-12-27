@@ -128,6 +128,13 @@ def _env(name: str, default: str) -> str:
     return os.environ.get(name, default)
 
 
+def dotenv_value(name: str) -> str:
+    """The value `make credentials` wrote to `.env`: the one Alertmanager was installed with."""
+    path = REPO / ".env"
+    lines = path.read_text().splitlines() if path.is_file() else []
+    return next((x.partition("=")[2] for x in reversed(lines) if x.startswith(f"{name}=")), "")
+
+
 def port_is_free(port: int) -> bool:
     with socket.socket() as s:
         return s.connect_ex(("127.0.0.1", port)) != 0
@@ -256,7 +263,7 @@ async def amain() -> int:
     sig_after = await last_id(redis, stream_keys.SIGNALS)
     gra_after = await last_id(redis, stream_keys.GRAPH_UPDATES)
     base_env = {"REDIS_URL": _env("REDIS_URL", "redis://localhost:6379/0")}
-    secret = _env("SMOKE_WEBHOOK_SECRET", "dev-secret")
+    secret = _env("SMOKE_WEBHOOK_SECRET", dotenv_value("INFRAMIND_ALERT_WEBHOOK_SECRET"))
     procs = [
         spawn(
             "inframind.api.app",

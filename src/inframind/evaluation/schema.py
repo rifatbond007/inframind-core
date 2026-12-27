@@ -131,11 +131,6 @@ class ResultRow:
         """Return a JSON-serialisable dict, for the CSV/JSON writers."""
         return asdict(self)
 
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> ResultRow:
-        """Rebuild a row from `as_dict` output. Raises `KeyError` on a missing field."""
-        return cls(**raw)
-
     def as_csv_row(self) -> dict[str, Any]:
         """Return the row flattened for CSV: lists joined, None rendered as empty."""
         flat: dict[str, Any] = {}

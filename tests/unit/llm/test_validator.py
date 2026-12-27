@@ -142,7 +142,7 @@ def test_extra_claim_ids_are_not_falsely_flagged() -> None:
     # A claim citing a valid id must not be flagged.
     raw = json.dumps(
         {
-            "summary_text": "only one valid claim",
+            "summary_text": "paymentservice: only one valid claim",
             "claims": [{"text": "ok", "evidence_id": "ev_alpha"}],
         }
     )

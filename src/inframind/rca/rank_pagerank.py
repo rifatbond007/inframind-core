@@ -24,9 +24,10 @@ from .change_correlation import ChangeEvent, change_correlation
 from .config import RCAParams
 from .evidence import (
     Candidate,
+    CandidateBundle,
     anomalies_by_service,
-    build_evidence,
     changes_by_service,
+    scored_candidate,
 )
 from .graph import ServiceGraph
 from .rank import anomaly_severity
@@ -59,20 +60,8 @@ def personalised_pagerank(
     ``tol``, or after ``max_iter`` iterations — whichever comes first.
     """
     services_set = {normalise_service(s) for s in services}
-    raw_pers = {normalise_service(s): float(personalisation.get(s, 0.0)) for s in services_set}
-    total = sum(raw_pers.values())
-    if total > 0:
-        pers = {k: v / total for k, v in raw_pers.items()}
-    else:
-        # Fall back to a uniform personalisation if no anomalies were provided.
-        pers = {k: 1.0 / len(services_set) for k in services_set} if services_set else {}
-
-    # Build the subgraph (walkable, the only kind we want to use for ranking).
-    edges: dict[str, list[str]] = {s: [] for s in services_set}
-    for service in services_set:
-        for callee in graph.successors(service):
-            if callee in services_set and graph.is_walkable(service, callee):
-                edges[service].append(callee)
+    pers = _personalisation_vector(services_set, personalisation)
+    edges = _walkable_subgraph(graph, services_set)
 
     # Dangling nodes (no walkable outgoing edges) absorb their mass uniformly across services.
     dangling: set[str] = {s for s, out in edges.items() if not out}
@@ -103,6 +92,28 @@ def personalised_pagerank(
     return scores
 
 
+def _personalisation_vector(
+    services_set: set[str], personalisation: dict[str, float]
+) -> dict[str, float]:
+    """Normalise `personalisation` over `services_set` to sum 1; uniform when it is all zero."""
+    raw_pers = {normalise_service(s): float(personalisation.get(s, 0.0)) for s in services_set}
+    total = sum(raw_pers.values())
+    if total > 0:
+        return {k: v / total for k, v in raw_pers.items()}
+    # Fall back to a uniform personalisation if no anomalies were provided.
+    return {k: 1.0 / len(services_set) for k in services_set} if services_set else {}
+
+
+def _walkable_subgraph(graph: ServiceGraph, services_set: set[str]) -> dict[str, list[str]]:
+    """`service -> callees` over the walkable edges between `services_set` members only."""
+    edges: dict[str, list[str]] = {s: [] for s in services_set}
+    for service in services_set:
+        for callee in graph.successors(service):
+            if callee in services_set and graph.is_walkable(service, callee):
+                edges[service].append(callee)
+    return edges
+
+
 def rank_pagerank(
     incident_id: str,
     symptoms: Sequence[str],
@@ -127,7 +138,6 @@ def rank_pagerank(
     """
     params = params or RCAParams()
     limit = top_k if top_k is not None else params.top_k
-    _opened_at, _closed_at = window
 
     # Use the same bounded walk as the weighted ranker; otherwise the PageRank variant sees
     # only one hop and cannot find the actual root cause at depth > 1.
@@ -139,9 +149,10 @@ def rank_pagerank(
     if not reachable:
         return []
 
+    grouped_anomalies = anomalies_by_service(anomalies)
+    grouped_changes = changes_by_service(change_events)
     per_service_anomaly = {
-        service: anomaly_severity(items)
-        for service, items in anomalies_by_service(anomalies).items()
+        service: anomaly_severity(items) for service, items in grouped_anomalies.items()
     }
 
     pagerank_scores = personalised_pagerank(
@@ -155,12 +166,12 @@ def rank_pagerank(
     for service in sorted(reachable):
         score = float(pagerank_scores.get(service, 0.0))
         depth = _depth_to(graph, service, symptoms)
-        service_anomalies = anomalies_by_service(anomalies).get(service, [])
-        service_changes = changes_by_service(change_events).get(service, [])
+        service_anomalies = grouped_anomalies.get(service, [])
+        service_changes = grouped_changes.get(service, [])
 
-        change_term = change_correlation(service, window, change_events)
-
-        from .evidence import CandidateBundle  # local import: avoid module cycle
+        change_term = change_correlation(
+            service, window, change_events, pre_window_s=params.change_correlation_pre_window_s
+        )
 
         bundle = CandidateBundle(
             service=service,
@@ -168,16 +179,13 @@ def rank_pagerank(
             anomalies=service_anomalies,
             changes=service_changes,
         )
-        evidence = build_evidence(bundle, window=window)
-
         scored.append(
-            Candidate(
-                service=service,
+            scored_candidate(
+                bundle,
+                window=window,
                 score=score,
-                depth=depth,
-                change_correlation=change_term,
-                confidence=(_graph_confidence(graph, symptoms, service)),
-                evidence=evidence,
+                change_term=change_term,
+                confidence=_adjacent_confidence(graph, symptoms, service),
             )
         )
 
@@ -209,7 +217,7 @@ def _depth_to(graph: ServiceGraph, target: str, symptoms: Sequence[str], max_dep
     return max_depth
 
 
-def _graph_confidence(graph: ServiceGraph, symptoms: Sequence[str], service: str) -> float:
+def _adjacent_confidence(graph: ServiceGraph, symptoms: Sequence[str], service: str) -> float:
     """Confidence: mean over walkable edges from the nearest symptom to `service`.
 
     A simpler surrogate than the path-aware confidence used by `rank.py` — sufficient for the

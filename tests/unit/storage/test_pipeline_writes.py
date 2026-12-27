@@ -19,8 +19,7 @@ from inframind.storage.incidents import (
     write_incident,
 )
 
-from .conftest import FakePool
-from .test_incidents import T0, FakeRow, _incident, _incident_row
+from .conftest import T0, FakePool, FakeRow, _incident, _incident_row
 
 # --- record_summary ---
 

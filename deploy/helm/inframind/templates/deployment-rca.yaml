@@ -59,15 +59,4 @@ spec:
           emptyDir:
             medium: {{ .Values.rca.graphData.medium }}
             sizeLimit: {{ .Values.rca.graphData.sizeLimit }}
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.tolerations }}
-      tolerations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      {{- with .Values.affinity }}
-      affinity:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "inframind.podScheduling" . | trim | nindent 6 }}

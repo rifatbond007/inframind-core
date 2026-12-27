@@ -14,7 +14,7 @@ import asyncpg
 
 from inframind.rca.change_correlation import ChangeEvent
 
-from .db import StorageUnavailable
+from .db import StorageUnavailable, storage_error
 
 
 async def record_change_event(pool: asyncpg.Pool, event: ChangeEvent) -> None:
@@ -24,8 +24,8 @@ async def record_change_event(pool: asyncpg.Pool, event: ChangeEvent) -> None:
             await conn.execute(
                 """
                 INSERT INTO change_events
-                    (occurred_at, service, kind, resource, revision, prev_revision)
-                VALUES ($1, $2, $3, $4, $5, $6)
+                    (occurred_at, service, kind, resource, revision, prev_revision, namespace)
+                VALUES ($1, $2, $3, $4, $5, $6, $7)
                 """,
                 event.occurred_at,
                 event.service,
@@ -33,9 +33,10 @@ async def record_change_event(pool: asyncpg.Pool, event: ChangeEvent) -> None:
                 event.resource,
                 event.revision,
                 event.prev_revision,
+                event.namespace,
             )
     except (OSError, asyncpg.PostgresError) as e:
-        raise StorageUnavailable(f"record_change_event for {event.resource!r} failed: {e}") from e
+        raise storage_error(f"record_change_event for {event.resource!r}", e) from e
 
 
 async def list_change_events(
@@ -47,7 +48,7 @@ async def list_change_events(
 ) -> list[ChangeEvent]:
     """Change events with ``start <= occurred_at <= end``, oldest first."""
     query = """
-        SELECT occurred_at, service, kind, resource, revision, prev_revision
+        SELECT occurred_at, service, kind, resource, revision, prev_revision, namespace
         FROM change_events
         WHERE occurred_at >= $1 AND occurred_at <= $2
           AND ($3::text IS NULL OR service = $3)

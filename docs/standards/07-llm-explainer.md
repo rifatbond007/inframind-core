@@ -45,9 +45,12 @@ After the LLM call:
 2. **For each `claim.evidence_id`**, check it exists in the bundle.
 3. **If a claim cites a missing ID**, reject and retry once with a hint: *"your previous
    response cited evidence ID X that is not in the bundle"*.
-4. **If retry also fails**, fall back to a deterministic template summary (a single
+4. **The same retry applies to a reply that breaks a content rule**: no claims although there is
+   evidence, a `summary_text` that does not name the top-ranked service (D1: people read the
+   summary, not the claims), or links or markup. Lengths are capped (`llm/types.py`).
+5. **If retry also fails**, fall back to a deterministic template summary (a single
    sentence generated from the top candidate's evidence list).
-5. **Log the failure** with `WARNING` level, including the LLM provider and the rejected
+6. **Log the failure** with `WARNING` level, including the LLM provider and the rejected
    response. The audit table stores the raw LLM output regardless.
 
 The validator never softens a hard rule. A claim without a real evidence id is rejected.
@@ -64,6 +67,7 @@ Before any text leaves the process, the redactor strips:
 | Password / api-key fields | `password=...`, `api_key=...` |
 | Internal IP addresses | `10.x.x.x`, `192.168.x.x`, `172.16-31.x.x` (configurable) |
 | Kubernetes secrets shape | `kind: Secret` blocks, anything under `data:` |
+| Pod names in a pod-replacement line; `secret/`, `cm/` and `hpa/` object names | replaced by a stable hash |
 | Long random strings | anything > 40 chars matching `[A-Za-z0-9_-]{20,}` (heuristic) |
 
 The redactor lives at `src/inframind/llm/redact.py`. It is pure — same input, same output,

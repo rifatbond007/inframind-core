@@ -30,7 +30,7 @@ import statistics
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 
-from .schema import MethodKind, ResultRow
+from .schema import MethodKind, ResultRow, ScenarioSet
 
 #: Cluster-bootstrap resamples and seed for the 95% intervals (deterministic by design).
 BOOTSTRAP_RESAMPLES = 10_000
@@ -132,13 +132,8 @@ def score(rows: Sequence[ResultRow]) -> list[MethodAggregate]:
     if not rows:
         return []
 
-    grouped: dict[tuple[str, str, str], list[ResultRow]] = {}
-    order: list[tuple[str, str, str]] = []
-    method_kind_of: dict[str, MethodKind] = {
-        "infra": "infra",
-        "baseline": "baseline",
-        "ablation": "ablation",
-    }
+    grouped: dict[tuple[ScenarioSet, str, MethodKind], list[ResultRow]] = {}
+    order: list[tuple[ScenarioSet, str, MethodKind]] = []
     for row in rows:
         key = (row.scenario_set, row.method, row.method_kind)
         if key not in grouped:
@@ -150,7 +145,6 @@ def score(rows: Sequence[ResultRow]) -> list[MethodAggregate]:
     for group_key in order:
         group = grouped[group_key]
         set_name, method, kind = group_key
-        kind_value: MethodKind = method_kind_of.get(kind, "baseline")
         detected_count = sum(1 for r in group if r.detected)
         top1_count = sum(1 for r in group if r.top1_correct)
         top3_count = sum(1 for r in group if r.top3_correct)
@@ -161,7 +155,7 @@ def score(rows: Sequence[ResultRow]) -> list[MethodAggregate]:
         aggregates.append(
             MethodAggregate(
                 method=method,
-                method_kind=kind_value,
+                method_kind=kind,
                 scenario_set=set_name,
                 count=n,
                 detected_rate=detected_count / n if n else 0.0,

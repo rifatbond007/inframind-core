@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **System** | InfraMind — multi-signal incident detection and graph-guided RCA on Kubernetes |
-| **Status** | Target architecture (P0 scaffold; workers land P2–P8) |
+| **Status** | As built (P8) |
 | **Cluster** | `kind` only · SUT: Online Boutique · faults: Chaos Mesh |
 | **Locked rules** | D1 deterministic RCA · D2 caller→callee · D9 LLM redaction |
 
@@ -37,7 +37,7 @@ C4Context
     System_Ext(k8s, "Kubernetes (kind)", "Hosts SUT + observability + InfraMind")
     System_Ext(obs, "Observability stack", "Prometheus, Loki, Jaeger/OTel, Alertmanager")
     System_Ext(llm_api, "LLM provider", "OpenAI / Anthropic / Ollama (summary only)")
-    System_Ext(notify, "Notification sinks", "Slack, email, webhook")
+    System_Ext(notify, "Notification sinks", "Console, webhook (Slack and email are reserved names with no sink)")
 
     Rel(engineer, k8s, "Deploys, Chaos Mesh faults")
     Rel(k8s, obs, "Emits metrics, logs, traces, alerts")
@@ -62,14 +62,14 @@ C4Container
         Container(ing, "Ingestion", "Python", "Collectors → Signal")
         Container(det, "Detection", "Python", "Z-score, EWMA, spikes")
         Container(cor, "Correlation", "Python", "Window, dedup, state machine")
-        Container(rca, "RCA", "Python", "NetworkX graph, rank, evidence")
+        Container(rca, "RCA", "Python", "Native service graph, rank, evidence")
         Container(llm, "LLM explainer", "Python", "Prompt, validate, redact")
         Container(alt, "Alerting", "Python", "Route, dedup, payload")
         Container(api, "API", "FastAPI", "Webhooks, /incidents, health")
     }
 
     Container_Boundary(data, "Namespace: inframind-data") {
-        ContainerDb(redis, "Redis Streams", "Bus", "stream:signals, stream:incidents")
+        ContainerDb(redis, "Redis Streams", "Bus", "stream:signals, stream:incidents, stream:graph-updates")
         ContainerDb(pg, "PostgreSQL", "Store", "Incidents, audit log")
     }
 
@@ -88,7 +88,7 @@ C4Container
     Rel(ing, redis, "XADD signals")
     Rel(det, redis, "XREAD / XADD")
     Rel(cor, redis, "XREAD / XADD")
-    Rel(rca, redis, "XREAD incidents")
+    Rel(rca, redis, "XREAD incidents, graph-updates")
 
     Rel(rca, llm, "Incident + candidates")
     Rel(llm, alt, "Summary + claims")
@@ -118,6 +118,7 @@ flowchart TB
     subgraph BUS["Redis Streams — conduit only (D20)"]
         RS[("stream:signals")]:::bus
         RI[("stream:incidents")]:::bus
+        RG[("stream:graph-updates")]:::bus
     end
 
     subgraph WORKERS["Pipeline workers"]
@@ -148,6 +149,8 @@ flowchart TB
     RS --> DC
     DC -->|Anomaly groups| RI
     RI --> RCA
+    ING -->|GraphUpdate D21| RG
+    RG --> RCA
     RCA --> LLM
     RCA --> ALT
     LLM -->|validated summary| ALT
@@ -166,7 +169,7 @@ flowchart TB
 
 **Reading the diagram.** Collectors normalise backend payloads to `Signal`. Two stream
 boundaries decouple workers: `stream:signals` after ingestion, `stream:incidents` after
-correlation. RCA and downstream stages consume the incident stream; LLM and alerting share
+correlation; a third, `stream:graph-updates`, carries Jaeger call edges to RCA (D21). RCA and downstream stages consume the incident stream; LLM and alerting share
 the ranked result in-process before persistence.
 
 ---
@@ -400,10 +403,13 @@ flowchart TB
 | Solid | Data path (pull, stream, SQL) |
 | Dashed | Control (Chaos injection, Alertmanager push) |
 
-**RBAC:** InfraMind `ServiceAccount`s — read-only `get/list/watch` on pods, logs, events,
-configmaps; no `exec`, no writes. Details: [`standards/11-helm-packaging.md`](standards/11-helm-packaging.md).
-
-*Diagram is the P8 target; P0 runs unit tests locally and `docker compose` for Redis/Postgres only.*
+**RBAC:** InfraMind `ServiceAccount`s — read-only `get/list/watch` on `pods`, `pods/log`,
+`events`, `configmaps`, `secrets`, `services`, `endpoints`; on `apps` for `deployments`,
+`statefulsets`, `daemonsets`, `replicasets`; and on `autoscaling` for
+`horizontalpodautoscalers`. No `exec`, no writes, no `ClusterRole`. `secrets` is D22's
+extension: the watcher records *that* a Secret changed, never its value (the watch is on
+`PartialObjectMetadata`, so `.data` never arrives). Details:
+[`standards/11-helm-packaging.md`](standards/11-helm-packaging.md) §11.5.
 
 ---
 
@@ -529,7 +535,7 @@ erDiagram
 | Why (D1, D2, D4, D6, D7, D9, D15, D20) | [`decision-tree.md`](decision-tree.md) |
 | Schemas, env, API routes | [`surface-map.md`](surface-map.md) |
 | Team, hard rules, agents | [`CLAUDE.md`](../CLAUDE.md) |
-| Conventions 01–12 | [`standards/README.md`](standards/README.md) |
+| Conventions 01–15 | [`standards/README.md`](standards/README.md) |
 | Paper | `paper/` |
 
 ---
