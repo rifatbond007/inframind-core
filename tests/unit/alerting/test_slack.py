@@ -36,23 +36,43 @@ def _patched_client(handler: Any) -> Any:
     )
 
 
-def test_message_names_the_cause_services_summary_and_incident() -> None:
-    message = slack.render(_payload())
-    section = message["blocks"][0]["text"]["text"]
-    assert ":warning: *WARNING:* checkout latency" in section
-    assert "*Likely root cause:* paymentservice (score 0.91)" in section
-    assert "*Affected services:* frontend" in section
-    assert message["blocks"][1]["text"]["text"] == "*Summary:* paymentservice is down."
-    footer = message["blocks"][2]["elements"][0]["text"]
-    assert "inc_abc" in footer
-    assert "|2026-10-21 12:00 UTC>" in footer
-    assert "paymentservice" in message["text"]  # the phone notification
+def _fields(message: dict[str, Any]) -> dict[str, str]:
+    """The fact grid as `{label: value}`."""
+    grid = message["attachments"][0]["blocks"][0]["fields"]
+    return dict(f["text"].removeprefix("*").split("*\n", 1) for f in grid)
+
+
+def test_message_has_a_headline_facts_summary_and_footer() -> None:
+    message = slack.render(_payload(title="frontend: error_spike anomaly"))
+    assert message["text"] == ":large_orange_circle: *WARNING  |  frontend: error spike anomaly*"
+    blocks = message["attachments"][0]["blocks"]
+    assert [b["type"] for b in blocks] == ["section", "divider", "section", "context"]
+    facts = _fields(message)
+    assert facts["Likely root cause"] == "`paymentservice`"
+    assert facts["RCA score"] == "0.91"
+    assert facts["Affected services"] == "frontend"
+    assert facts["Severity"] == "Warning"
+    assert facts["Status"] == "Open"
+    assert facts["Started"].endswith("|2026-10-21 12:00 UTC>")
+    assert blocks[2]["text"]["text"] == "*Summary*\npaymentservice is down."
+    assert "`inc_abc`" in blocks[3]["elements"][0]["text"]
+
+
+def test_each_severity_has_its_own_colour() -> None:
+    colours = {
+        slack.render(_payload(severity=s))["attachments"][0]["color"]
+        for s in ("info", "warning", "critical")
+    }
+    assert len(colours) == 3
 
 
 def test_message_without_ranking_or_summary() -> None:
-    message = slack.render(_payload(top_candidate=None, summary_text=None))
-    assert "*Likely root cause:* not ranked" in message["blocks"][0]["text"]["text"]
-    assert [b["type"] for b in message["blocks"]] == ["section", "context"]
+    message = slack.render(_payload(top_candidate=None, summary_text=None, services=[]))
+    facts = _fields(message)
+    assert facts["Likely root cause"] == "Not ranked"
+    assert facts["RCA score"] == "n/a"
+    assert facts["Affected services"] == "Unknown"
+    assert [b["type"] for b in message["attachments"][0]["blocks"]] == ["section", "context"]
 
 
 @pytest.mark.parametrize("field", ["title", "summary_text"])
@@ -73,11 +93,14 @@ def test_a_service_name_is_escaped_too() -> None:
     )
 
 
-def test_sections_stay_under_slacks_limit() -> None:
-    top = {"service": "&" * 9000, "score": 0.5}
+def test_every_part_stays_under_slacks_limits() -> None:
     big = "&" * 9000
+    top = {"service": big, "score": 0.5}
     message = slack.render(_payload(title=big, summary_text=big, services=[big], top_candidate=top))
-    assert all(len(b["text"]["text"]) <= 3000 for b in message["blocks"] if b["type"] == "section")
+    grid, _, summary, _ = message["attachments"][0]["blocks"]
+    assert len(grid["fields"]) <= 10
+    assert all(len(f["text"]) <= 2000 for f in grid["fields"])
+    assert len(summary["text"]["text"]) <= 3000
 
 
 @pytest.mark.parametrize(
@@ -95,7 +118,7 @@ async def test_send_maps_slacks_answer(status_code: int, expected: str) -> None:
         alert_id, status = await slack.send(_payload(), url=URL)
     assert status == expected
     assert alert_id
-    assert set(bodies[0]) == {"text", "blocks"}
+    assert set(bodies[0]) == {"text", "attachments"}
 
 
 async def test_send_reports_a_transport_error_as_failed() -> None:

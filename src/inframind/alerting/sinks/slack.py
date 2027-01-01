@@ -20,10 +20,15 @@ from inframind.common.ids import new_ulid
 from .types import SinkStatus
 from .webhook import post_json
 
-_EMOJI = {"info": ":information_source:", "warning": ":warning:", "critical": ":rotating_light:"}
+#: Severity -> (emoji, colour of the bar beside the message).
+_STYLE = {
+    "info": (":large_blue_circle:", "#2F80ED"),
+    "warning": (":large_orange_circle:", "#F2994A"),
+    "critical": (":red_circle:", "#D7263D"),
+}
 
-#: Slack rejects a section over 3000 characters. Escaping grows a character to at most five
-#: ("&amp;"), so these raw limits keep every section below that.
+#: Slack rejects a section over 3000 characters and a field over 2000. Escaping grows a character
+#: to at most five ("&amp;"), so these raw limits keep every part below that.
 _MAX_TITLE = 120
 _MAX_SERVICES = 250
 _MAX_SUMMARY = 550
@@ -52,31 +57,46 @@ def _opened(value: object) -> str:
 
 
 def render(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the Slack message for an alert payload (`alerting.payload.build_payload`)."""
+    """Return the Slack message for an alert payload (`alerting.payload.build_payload`).
+
+    A headline (also the phone notification), then a severity-coloured card: a grid of facts,
+    the summary, and a footer with the incident id.
+    """
     severity = str(payload.get("severity") or "warning")
-    title = _escape(payload.get("title") or "incident", _MAX_TITLE)
-    headline = f"{_EMOJI.get(severity, ':warning:')} *{_escape(severity.upper(), 20)}:* {title}"
+    emoji, colour = _STYLE.get(severity, _STYLE["warning"])
+    # Detector names (`error_spike`) read as words in a headline.
+    title = _escape(str(payload.get("title") or "incident").replace("_", " "), _MAX_TITLE)
 
     top = payload.get("top_candidate")
-    cause = (
-        f"{_escape(top['service'], _MAX_TITLE)} (score {float(top['score']):.2f})"
-        if top
-        else "not ranked"
-    )
-    services = _escape(", ".join(payload.get("services") or []) or "unknown", _MAX_SERVICES)
-    lines = [headline, f"*Likely root cause:* {cause}", f"*Affected services:* {services}"]
-
-    blocks: list[dict[str, Any]] = [_section("\n".join(lines))]
+    cause = f"`{_escape(top['service'], _MAX_TITLE)}`" if top else "Not ranked"
+    facts = [
+        ("Likely root cause", cause),
+        ("RCA score", f"{float(top['score']):.2f}" if top else "n/a"),
+        ("Affected services", _escape(", ".join(payload.get("services") or []), _MAX_SERVICES)),
+        ("Severity", _escape(severity.capitalize(), 20)),
+        ("Started", _opened(payload.get("opened_at"))),
+        ("Status", _escape(str(payload.get("state") or "open").capitalize(), 20)),
+    ]
+    blocks: list[dict[str, Any]] = [
+        {"type": "section", "fields": [_mrkdwn(f"*{k}*\n{v or 'Unknown'}") for k, v in facts]}
+    ]
     if payload.get("summary_text"):
-        blocks.append(_section(f"*Summary:* {_escape(payload['summary_text'], _MAX_SUMMARY)}"))
-    footer = f"Opened {_opened(payload.get('opened_at'))} · {payload.get('incident_id')}"
-    blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": footer}]})
-    # `text` is what a phone notification shows; the blocks are the message itself.
-    return {"text": f"{headline} (likely root cause: {cause})", "blocks": blocks}
+        summary = _escape(payload["summary_text"], _MAX_SUMMARY)
+        blocks += [
+            {"type": "divider"},
+            {"type": "section", "text": _mrkdwn(f"*Summary*\n{summary}")},
+        ]
+    # An alert fires on an incident's first evidence, and later revisions may re-rank it.
+    footer = f"InfraMind  |  Incident `{payload.get('incident_id')}`  |  Early ranking, may change"
+    blocks.append({"type": "context", "elements": [_mrkdwn(footer)]})
+    return {
+        "text": f"{emoji} *{_escape(severity.upper(), 20)}  |  {title}*",
+        "attachments": [{"color": colour, "blocks": blocks}],
+    }
 
 
-def _section(text: str) -> dict[str, Any]:
-    return {"type": "section", "text": {"type": "mrkdwn", "text": text}}
+def _mrkdwn(text: str) -> dict[str, str]:
+    return {"type": "mrkdwn", "text": text}
 
 
 async def send(
