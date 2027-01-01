@@ -37,7 +37,7 @@ C4Context
     System_Ext(k8s, "Kubernetes (kind)", "Hosts SUT + observability + InfraMind")
     System_Ext(obs, "Observability stack", "Prometheus, Loki, Jaeger/OTel, Alertmanager")
     System_Ext(llm_api, "LLM provider", "OpenAI / Anthropic / Ollama (summary only)")
-    System_Ext(notify, "Notification sinks", "Console, webhook (Slack and email are reserved names with no sink)")
+    System_Ext(notify, "Notification sinks", "Console, webhook, Slack (email is a reserved name with no sink)")
 
     Rel(engineer, k8s, "Deploys, Chaos Mesh faults")
     Rel(k8s, obs, "Emits metrics, logs, traces, alerts")

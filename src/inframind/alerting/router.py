@@ -114,6 +114,17 @@ class AlertRouter:
                     ),
                 )
             )
+        if self._params.slack_webhook_url:
+            tasks.append(
+                (
+                    "slack",
+                    sinks.slack.send(
+                        payload,
+                        url=self._params.slack_webhook_url,
+                        timeout_s=self._params.webhook_timeout_s,
+                    ),
+                )
+            )
 
         outcomes: list[tuple[str, ChannelName, SinkStatus]] = []
         for channel, coro in tasks:

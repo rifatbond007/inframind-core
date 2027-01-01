@@ -42,7 +42,7 @@ fi
 # values.yaml during a refactor, this catches it before CI does.
 if grep -q "stringData:" "$WORKDIR/rendered.yaml"; then
     if awk '/^---$/{f=0} /^kind: Secret/{f=1} f' "$WORKDIR/rendered.yaml" \
-        | grep -E "^\s*(LLM_API_KEY|INFRAMIND_ALERT_WEBHOOK_SECRET|INFRAMIND_API_USERS|POSTGRES_URL):" \
+        | grep -E "^\s*(LLM_API_KEY|INFRAMIND_ALERT_WEBHOOK_SECRET|INFRAMIND_API_USERS|INFRAMIND_ALERTING_SLACK_WEBHOOK_URL|POSTGRES_URL):" \
         | grep -vE ':\s*""\s*$' \
         | grep -q .; then
         echo "helm-lint: Secret has non-empty stringData; refusing to merge" >&2

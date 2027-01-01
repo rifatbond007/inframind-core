@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-#: A delivery channel. Only `console` and `webhook` have sinks today (standard 06b).
+#: A delivery channel. `console`, `webhook` and `slack` have sinks today (standard 06b).
 ChannelName = Literal["console", "webhook", "slack", "email"]
 #: What a sink reports for one alert.
 SinkStatus = Literal["delivered", "queued", "failed"]

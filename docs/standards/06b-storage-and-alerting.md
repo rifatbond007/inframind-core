@@ -240,7 +240,8 @@ audit row that says *why*.
 | `INFRAMIND_ALERTING_DEDUP_WINDOW_S` | 300.0 | Dedup window. |
 | `INFRAMIND_ALERTING_CONSOLE_ENABLED` | true | Emit to the JSON logger. |
 | `INFRAMIND_ALERTING_WEBHOOK_URL` | `""` | Empty means the webhook sink is skipped. |
-| `INFRAMIND_ALERTING_WEBHOOK_TIMEOUT_S` | 5.0 | Deadline for the whole webhook exchange. |
+| `INFRAMIND_ALERTING_WEBHOOK_TIMEOUT_S` | 5.0 | Deadline for the whole webhook or Slack exchange. |
+| `INFRAMIND_ALERTING_SLACK_WEBHOOK_URL` | `""` | Slack incoming webhook (a secret). Empty means the Slack sink is skipped. |
 | `INFRAMIND_ALERTING_MAX_ALERTS_PER_WINDOW` | 30 | Alerts across all incidents per dedup window. |
 | `INFRAMIND_API_ALLOWED_HOSTS` | `""` | Extra host names the API answers to, comma-separated. |
 
@@ -251,7 +252,7 @@ table is a D-change, not an env var.
 
 - **Migrations.** The schema is one forward-only `INIT_SQL`. Promote to Alembic when the
   first *change* to a deployed table arrives — that is a D-change anyway.
-- **Slack / Telegram / email sinks.** Console and webhook only. The sink interface
+- **Telegram / email sinks.** Console, webhook and Slack only. The sink interface
   (`send(payload) -> (alert_id, status)`) is the extension point.
 - **TLS / IAM for Postgres.** The testbed runs `postgres:16-alpine` on a local network
   with no TLS. P8 decides the production posture.

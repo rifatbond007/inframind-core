@@ -12,6 +12,8 @@ The knobs:
 * `webhook_url` / `webhook_timeout_s` — the webhook sink is optional. Empty URL means
   "skipped" and the router never tries to POST. The URL usually carries a token: treat it
   as a secret.
+* `slack_webhook_url` — a Slack incoming webhook; empty means "skipped". Also a secret. It
+  shares `webhook_timeout_s`.
 * `max_alerts_per_window` — alerts across *all* incidents per `dedup_window_s`. A flood of
   incidents would otherwise be a flood of pages and LLM calls; one held back is sent with
   the incident's next revision once there is room.
@@ -32,6 +34,7 @@ class AlertingParams:
     dedup_window_s: float = 300.0
     console_enabled: bool = True
     webhook_url: str = ""
+    slack_webhook_url: str = ""
     webhook_timeout_s: float = 5.0
     max_alerts_per_window: int = 30
 

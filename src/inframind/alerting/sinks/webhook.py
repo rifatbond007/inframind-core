@@ -36,13 +36,14 @@ async def send(
     timeout_s: float = 5.0,
 ) -> tuple[str, SinkStatus]:
     """POST `payload` to `url`. Returns `(alert_id, status)`."""
-    if not url:
-        return new_ulid(), "failed"
-
     alert_id = new_ulid()
-    body = dict(payload)
-    body["alert_id"] = alert_id
+    return alert_id, await post_json(url, {**payload, "alert_id": alert_id}, timeout_s=timeout_s)
 
+
+async def post_json(url: str, body: dict[str, object], *, timeout_s: float) -> SinkStatus:
+    """POST `body` to `url` once and return the outcome (shared with the Slack sink)."""
+    if not url:
+        return "failed"
     try:
         async with (
             asyncio.timeout(timeout_s),
@@ -51,11 +52,11 @@ async def send(
         ):
             status_code = response.status_code
     except (httpx.HTTPError, httpx.InvalidURL, TimeoutError):
-        return alert_id, "failed"
+        return "failed"
 
     if 200 <= status_code < 300:
-        return alert_id, "delivered"
-    return alert_id, "queued"
+        return "delivered"
+    return "queued"
 
 
-__all__ = ["SinkStatus", "send"]
+__all__ = ["SinkStatus", "post_json", "send"]

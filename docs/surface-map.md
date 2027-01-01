@@ -169,10 +169,10 @@ delete-then-reinsert resync idempotent).
 
 **`channel` has four values, not two.** `alerting/sinks/types.py` declares
 `ChannelName = Literal["console", "webhook", "slack", "email"]`, and the `alerts` table's CHECK
-constraint allows all four. Only **`console` and `webhook` have sinks today**
-(`alerting/sinks/console.py`, `alerting/sinks/webhook.py`); `slack` and `email` are reserved
-names with no implementation, so a row can name a channel that nothing can deliver to. The router
-only ever dispatches `console` (when `console_enabled`) and `webhook` (when `webhook_url` is set).
+constraint allows all four. **`console`, `webhook` and `slack` have sinks**
+(`alerting/sinks/`); `email` is a reserved name with no implementation. The router dispatches
+`console` (when `console_enabled`), `webhook` (when `webhook_url` is set) and `slack` (when
+`slack_webhook_url` is set).
 
 **The wire shape of an alert is the alert's problem, not the schema's.** The renderer is in
 `inframind/alerting/payload.py`. Routing by severity is in `inframind.alerting.router`.

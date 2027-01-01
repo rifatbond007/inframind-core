@@ -147,6 +147,7 @@ services:
       LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-20}
       INFRAMIND_LLM_OLLAMA_FALLBACK: ${INFRAMIND_LLM_OLLAMA_FALLBACK:-false}
       INFRAMIND_ALERTING_WEBHOOK_URL: ${INFRAMIND_ALERTING_WEBHOOK_URL:-}
+      INFRAMIND_ALERTING_SLACK_WEBHOOK_URL: ${INFRAMIND_ALERTING_SLACK_WEBHOOK_URL:-}
       # K8s change watcher (D22): the RCA w4 term. A read-only ServiceAccount kubeconfig
       # written by `make watcher-kubeconfig` (part of `make up`); without it the watcher
       # logs `change_watcher_disabled` and w4 stays 0. The Boutique runs in `default`.

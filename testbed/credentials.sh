@@ -112,7 +112,8 @@ chart_values() { # a pipe only: the output holds every secret
   fi
   password="$(read_env_key POSTGRES_PASSWORD)"
   echo "secretRef:"
-  for key in LLM_API_KEY INFRAMIND_ALERT_WEBHOOK_SECRET INFRAMIND_API_USERS; do
+  for key in LLM_API_KEY INFRAMIND_ALERT_WEBHOOK_SECRET INFRAMIND_API_USERS \
+    INFRAMIND_ALERTING_SLACK_WEBHOOK_URL; do
     printf "  %s: '%s'\n" "$key" "$(read_env_key "$key" | sed "s/'/''/g")"
   done
   printf "  REDIS_URL: '%s'\n" "$(read_env_key INFRAMIND_CHART_REDIS_URL | sed "s/'/''/g")"

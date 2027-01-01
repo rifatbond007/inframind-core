@@ -83,10 +83,12 @@ def test_env_example_documents_the_storage_and_alerting_keys() -> None:
         "INFRAMIND_ALERTING_CONSOLE_ENABLED",
         "INFRAMIND_ALERTING_WEBHOOK_URL",
         "INFRAMIND_ALERTING_WEBHOOK_TIMEOUT_S",
+        "INFRAMIND_ALERTING_SLACK_WEBHOOK_URL",
     ):
         assert key in env, key
     # Secrets stay empty in the template.
     assert env["INFRAMIND_ALERTING_WEBHOOK_URL"] == ""
+    assert env["INFRAMIND_ALERTING_SLACK_WEBHOOK_URL"] == ""
     assert env["INFRAMIND_EVAL_SCENARIO_ID"] == ""
 
 
@@ -383,6 +385,7 @@ def test_helm_chart_ships_no_real_secret_in_secret_yaml() -> None:
     assert values["secretRef"]["LLM_API_KEY"] == ""
     assert values["secretRef"]["INFRAMIND_ALERT_WEBHOOK_SECRET"] == ""
     assert values["secretRef"]["INFRAMIND_API_USERS"] == ""
+    assert values["secretRef"]["INFRAMIND_ALERTING_SLACK_WEBHOOK_URL"] == ""
     assert values["secretRef"]["REDIS_URL"] == values["secretRef"]["POSTGRES_URL"] == ""
     assert "REDIS_URL" not in values["config"] and "POSTGRES_URL" not in values["config"]
     # envFrom: a key only works when it is named like the variable, and only from the values.

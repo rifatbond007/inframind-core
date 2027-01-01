@@ -69,6 +69,8 @@ secretRef:
   INFRAMIND_ALERT_WEBHOOK_SECRET: ""
   # API logins, <github_username>:<token>[,...]. Empty keeps /incidents and /change-events closed.
   INFRAMIND_API_USERS: ""
+  # Slack incoming webhook for alerts. Empty means no Slack.
+  INFRAMIND_ALERTING_SLACK_WEBHOOK_URL: ""
   # Both carry a password, so they belong here and not in `config`. Required:
   #   redis://:<password>@<host>:6379/0
   #   postgresql://<user>:<password>@<host>:5432/<database>

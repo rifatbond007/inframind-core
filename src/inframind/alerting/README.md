@@ -13,28 +13,30 @@ makes the seam a Python call.
   is process-local; the durable mirror is the `alerts` table written by `inframind.storage`.
 - **Renders the payload**: top candidate with evidence ids, blast radius (services
   downstream of the primary), the LLM summary re-redacted before it goes out (D9).
-- **Fans out** to the configured sinks: `console` (always in dev) and `webhook` (when
-  `INFRAMIND_ALERTING_WEBHOOK_URL` is set). Slack, Telegram, and email sinks are deferred.
+- **Fans out** to the configured sinks: `console` (always in dev), `webhook` (when
+  `INFRAMIND_ALERTING_WEBHOOK_URL` is set) and `slack` (when
+  `INFRAMIND_ALERTING_SLACK_WEBHOOK_URL` is set). Telegram and email sinks are deferred.
 
 ## Files
 
 | File | What it holds |
 |---|---|
-| `config.py` | `AlertingParams` — dedup window, console on/off, webhook URL, webhook timeout. |
+| `config.py` | `AlertingParams` — dedup window, console on/off, webhook URL, Slack webhook URL, webhook timeout. |
 | `dedup.py` | `DedupTracker` — keyed by incident id, severity-escalation re-arms. Clock injectable for tests. |
 | `payload.py` | `build_payload(incident, candidates, summary_text, audit_id)` — pure function. |
 | `router.py` | `AlertRouter.dispatch(...)` — the one alerting object `main.IncidentPipeline` holds. |
 | `sinks/console.py` | Synchronous print to the JSON logger. |
 | `sinks/webhook.py` | `httpx.AsyncClient` POST, with `delivered` / `queued` / `failed` outcomes. |
+| `sinks/slack.py` | Renders the payload as an escaped Slack message, then delivers it like `webhook`. |
 | `sinks/types.py` | The `ChannelName` and `SinkStatus` type aliases the sinks and router share. |
-| `sinks/__init__.py` | Eagerly imports both submodules so `sinks.console` and `sinks.webhook` resolve. |
+| `sinks/__init__.py` | Eagerly imports the submodules so `sinks.console`, `sinks.slack` and `sinks.webhook` resolve. |
 
 ## Sink contract
 
 Every sink exposes `send(payload) -> (alert_id, status)`:
 
-- **`delivered`** — the sink reached the human (console, or webhook 2xx).
-- **`queued`** — the webhook responded non-2xx; we tried, retry on the bus.
+- **`delivered`** — the sink reached the human (console, or webhook / Slack 2xx).
+- **`queued`** — the webhook or Slack responded non-2xx; we tried, retry on the bus.
 - **`failed`** — a transport error; the next attempt will re-encode and try again.
 
 The router collects the outcomes and `inframind.main` (`record_alerts`) writes one row per `alert_id` into the
@@ -57,7 +59,7 @@ The router collects the outcomes and `inframind.main` (`record_alerts`) writes o
 ## Tests
 
 - `tests/unit/alerting/` — pure functions and the dispatcher with patched sinks.
-- No integration test for alerting: sinks are either local (console) or HTTP (webhook),
+- No integration test for alerting: sinks are either local (console) or HTTP (webhook, Slack),
   and the synthetic testbed has no upstream webhook to receive from.
 
 ## Owner

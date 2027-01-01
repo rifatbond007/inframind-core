@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Slack alerts: set `INFRAMIND_ALERTING_SLACK_WEBHOOK_URL` to a Slack incoming webhook and each
+  alert is also posted there. Off by default; the existing dedup and rate limit apply.
 - `make k8lens` (and `make codespace-k8lens` from the laptop): an optional, view-only K8Lens
   dashboard for the kind cluster on http://localhost:3000.
 
